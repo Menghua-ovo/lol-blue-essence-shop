@@ -395,6 +395,12 @@ class MainWindow(QMainWindow):
         self.btn_diag.clicked.connect(self.show_diag)
         tl.addWidget(self.btn_diag)
 
+        self.btn_logs = QPushButton("日志")
+        self.btn_logs.setToolTip(
+            "打开日志文件夹。软件闪退后，把里面的 crash.log 发给作者即可定位问题")
+        self.btn_logs.clicked.connect(self.open_logs_folder)
+        tl.addWidget(self.btn_logs)
+
         self.btn_open = QPushButton("开箱")
         self.btn_open.setToolTip(
             "开启战利品里所有可开的宝箱（神秘Q版图标买完要开箱才能拿到）")
@@ -559,6 +565,8 @@ class MainWindow(QMainWindow):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFixedHeight(60)
+        # 限制最大行数，防止长时间运行日志无限增长吃内存
+        self.log.setMaximumBlockCount(2000)
         self.log.setObjectName("Log")
         root.addWidget(self.log)
 
@@ -572,7 +580,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.5.1  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.5.2  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -770,6 +778,64 @@ class MainWindow(QMainWindow):
             self._log("✗ 客户端界面 90 秒内未恢复，请手动重启客户端")
             self.btn_restart.setEnabled(True)
             self.statusBar().showMessage("客户端未恢复")
+
+    def open_logs_folder(self):
+        """打开日志文件夹，方便闪退后找到 crash.log。"""
+        import subprocess
+        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        d = os.path.join(root, "ChromaShopHelper")
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception:
+            pass
+
+        crash = os.path.join(d, "crash.log")
+
+        # 判断 crash.log 里是否真的有崩溃记录
+        has_crash = False
+        try:
+            if os.path.isfile(crash) and os.path.getsize(crash) > 0:
+                txt = open(crash, encoding="utf-8", errors="ignore").read()
+                markers = ("[主线程未捕获异常]", "[子线程未捕获异常]",
+                           "Fatal Python error", "BuyWorker", "OpenWorker",
+                           "Current thread", "Stack overflow")
+                has_crash = any(m in txt for m in markers)
+        except Exception:
+            pass
+
+        # 没有就创建一个占位文件，让用户知道该发哪个
+        if not os.path.isfile(crash):
+            try:
+                with open(crash, "w", encoding="utf-8") as f:
+                    f.write("（暂无崩溃记录）\n\n"
+                            "如果软件闪退过，这个文件里会有内容，"
+                            "请把它发给作者 QQ 1252529672。\n")
+            except Exception:
+                pass
+
+        opened = False
+        try:
+            os.startfile(d)          # Windows 资源管理器打开文件夹
+            opened = True
+        except Exception:
+            try:
+                subprocess.Popen(["explorer", d])
+                opened = True
+            except Exception:
+                pass
+
+        self._log(f"日志文件夹：{d}")
+        if has_crash:
+            QMessageBox.information(
+                self, "发现崩溃记录",
+                f"检测到崩溃日志！\n\n"
+                f"请把下面这个文件发给作者（QQ 1252529672）：\n\n"
+                f"{crash}")
+        elif not opened:
+            QMessageBox.information(
+                self, "日志文件夹位置",
+                f"日志文件夹：\n\n{d}\n\n"
+                f"（可以把这个路径复制到文件资源管理器地址栏打开）")
 
     def show_diag(self):
         import json as _json
@@ -1449,6 +1515,17 @@ class MainWindow(QMainWindow):
         self.btn_add.setEnabled(False)
         self.btn_cart.setEnabled(False)
         self._log(f"开始购买：{len(offers)} 种共 {n} 件，合计 {fmt_int(total)} 蓝色精粹")
+        try:
+            import psutil
+            p = psutil.Process()
+            self._log(f"  [诊断] 购买前内存 {p.memory_info().rss/1024/1024:.0f} MB")
+        except Exception:
+            pass
+        for i, (o, q) in enumerate(items[:50], 1):
+            self._log(f"  {i}. {getattr(o,'name','?')} x{q} "
+                      f"({getattr(o,'price',0)} x{q} = "
+                      f"{getattr(o,'price',0)*q}) "
+                      f"[{getattr(o,'source_label','')}]")
 
         self._buy_thread = QThread(self)
         self._buy_worker = BuyWorker(self.dao, offers, False, 0.8, 1, self.lcu)
@@ -1462,7 +1539,23 @@ class MainWindow(QMainWindow):
 
     def _on_buy_progress(self, idx, total, res: BuyResult):
         self.pbar.setValue(idx)
-        self._log(f"{'OK' if res.ok else 'X'} [{idx}/{total}] {res.offer.name} — {res.message}")
+        name = getattr(res.offer, "name", "?")
+        price = getattr(res.offer, "price", 0)
+        qty = getattr(res.offer, "cart_qty", 1)
+        src = getattr(res.offer, "source_label", "")
+        self._log(
+            f"{'OK' if res.ok else 'X'} [{idx}/{total}] {name} "
+            f"({price}x{qty}{'/'+src if src else ''}) — {res.message}")
+        # 每 5 笔记录一次内存，方便判断是不是内存爆掉
+        if idx % 5 == 0:
+            try:
+                import psutil
+                p = psutil.Process()
+                mem = p.memory_info().rss / 1024 / 1024
+                thr = p.num_threads()
+                self._log(f"  [诊断] 内存 {mem:.0f} MB, 线程 {thr}")
+            except Exception:
+                pass
 
     @Slot(object)
     def _on_buy_done(self, results):

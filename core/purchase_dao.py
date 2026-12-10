@@ -111,7 +111,7 @@ def buy_many(
     delay: float = 0.7,
     quantity: int = 1,
     lcu=None,
-    batch_size: int = 8,
+    batch_size: int = 4,
     on_progress: Optional[Callable[[int, int, BuyResult], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
     on_reconnect: Optional[Callable[[str], None]] = None,
@@ -119,7 +119,7 @@ def buy_many(
     """顺序下单，自动按通道分流。
 
     道聚城通道：有频率限制，用退避重试处理，不需要重启客户端。
-    LCU 通道：连续下单约 7~9 笔后会僵死，所以每 batch_size 笔主动重启 Ux。
+    LCU 通道：连续下单会僵死，实测 4 笔就可能出问题，所以每 batch_size 笔主动重启 Ux（默认 4）。
     """
     results: list[BuyResult] = []
     total = len(offers)
