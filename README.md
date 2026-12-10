@@ -6,6 +6,28 @@
 
 ---
 
+## 下载
+
+**直接下载（推荐）**
+
+👉 **[ChromaShopHelper-v2.2-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.2/ChromaShopHelper-v2.2-win64.zip)** （28.5 MB）
+
+或前往 [Releases 页面](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases) 下载最新版。
+
+**使用步骤**
+
+1. 解压 `ChromaShopHelper-v2.2-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
+2. 启动英雄联盟客户端并登录
+3. 双击 `精粹商店助手.exe`
+4. 首次点右上角 **「登录」**，在弹出的内置窗口里登录道聚城（微信 / QQ 均可），
+   登录成功后会自动读取，无需手动复制 Cookie
+5. 勾选商品 → 先点「预演」核对金额 → 取消预演模式 → 点「购买」
+
+> 环境要求：Windows 10 / 11 64 位，无需安装 Python、.NET、WebView2。
+> 内置登录窗口使用系统自带 Edge（Win10/11 均自带）。
+
+---
+
 ## 这是什么
 
 把国服蓝色精粹商店里**能用蓝色精粹买的东西全都列出来**，支持筛选、批量下单、盲盒开箱的桌面工具。
@@ -139,12 +161,12 @@ POST /lol-loot/v1/recipes/CHEST_372_OPEN/craft?repeat=1
 │   ├── market.py           双通道合并（LCU 为主 + 道聚城补充）
 │   ├── purchase_dao.py     双通道购买分流（道聚城 / LCU）
 │   ├── loot.py             LCU 战利品开箱
-│   └── login.py            A2 登录（浏览器 + 本地回环，含 roleid 自动获取）
+│   └── login.py            内置登录（Edge app 模式，自动抓 Cookie + roleid）
 ├── assets/
 │   ├── goods.json.gz       内置商品库（0.87MB，压缩后）
 │   └── app.ico
-├── slim.py                 打包后精简脚本（110MB → 70MB）
-├── tools/                  接口探测脚本（开发用）
+├── docs/                   截图
+├── slim.py                 打包后精简脚本（110MB → 68MB）
 └── requirements.txt
 ```
 
