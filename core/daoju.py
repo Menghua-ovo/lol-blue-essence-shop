@@ -184,8 +184,11 @@ class Goods:
     goods_id: int = 0
     action_id: int = 0
     name: str = ""
-    price: int = 0          # 蓝色精粹价
-    rp_price: int = 0       # 点券价
+    price: int = 0          # 蓝色精粹价（sJbPriceInfo.iPrice）
+    rp_price: int = 0       # 点券价（sDqPriceInfo.iPrice）
+    jb_ok: bool = False     # 道聚城是否配置了「jb 支付」（能用精粹买）
+    pay_price: int = 0      # 下单时 appext.user_price 要传的数额
+    uuid: str = ""          # goods_data[0].sItemIdNew，用于比对已拥有
     category_id: str = ""
     item_id: str = ""
     pic: str = ""
@@ -211,17 +214,33 @@ CAT_NAMES = {
 }
 
 
-def _price(g: dict) -> tuple[int, int]:
+def _goods_uuid(g: dict) -> str:
+    """取商品的 UUID（goods_data[0].sItemIdNew），用于比对已拥有。"""
+    gd = g.get("goods_data")
+    if isinstance(gd, list) and gd and isinstance(gd[0], dict):
+        return str(gd[0].get("sItemIdNew") or "").lower()
+    return ""
+
+
+def _price(g: dict) -> tuple[int, int, bool]:
+    """返回 (精粹价, 点券价, 是否支持 jb 支付)
+
+    sJbPriceInfo 的形态决定能不能用精粹买：
+        {"sPayType":"jb",...} → 支持（即使 iPrice=0，也按点券价数额扣精粹）
+        []                    → 不支持，只能点券
+    """
     si = g.get("sPriceInfo") or {}
     gold = dq = 0
+    jb_ok = False
     if isinstance(si, dict):
         jb = si.get("sJbPriceInfo")
         if isinstance(jb, dict):
+            jb_ok = (str(jb.get("sPayType") or "").lower() == "jb")
             gold = int(jb.get("iPrice") or 0)
         d = si.get("sDqPriceInfo")
         if isinstance(d, dict):
             dq = int(d.get("iPrice") or 0)
-    return gold, dq
+    return gold, dq, jb_ok
 
 
 def parse_goodsfile(raw: str) -> list[Goods]:
@@ -247,16 +266,19 @@ def parse_goodsfile(raw: str) -> list[Goods]:
         if not gid or gid in seen:
             continue
         seen.add(gid)
-        gold, dq = _price(g)
+        gold, dq, jb_ok = _price(g)
         out.append(Goods(
             goods_id=int(gid),
             action_id=int(g.get("iActionId") or 0),
             name=(g.get("sGoodsName") or "").strip(),
-            price=gold,
+            price=(gold if gold > 0 else (dq if jb_ok else 0)),
             rp_price=dq,
+            jb_ok=jb_ok,
+            pay_price=(gold if gold > 0 else (dq if jb_ok else 0)),
             category_id=str(g.get("iCategoryId") or ""),
             item_id=str(g.get("sItemId") or ""),
             pic=g.get("sGoodsPic") or "",
+            uuid=_goods_uuid(g),
             buy_limit=int(g.get("iSingleBuyLimit") or 0),
             begin=g.get("dtShowBeginTime") or g.get("dtBeginTime") or "",
             end=g.get("dtShowEndTime") or g.get("dtEndTime") or "",
@@ -469,6 +491,28 @@ class DaoJu:
         return parse_goodsfile(raw)
 
     # ---------- 已拥有 ----------
+    def owned_uuids(self, timeout: float = 30.0) -> set:
+        """道聚城「已拥有」的全部 UUID 集合（皮肤/炫彩/英雄/图标/头衔等）。"""
+        p = {
+            "_service": "act.gmall.lol.queryuserinfo",
+            "optype": "10",
+            "area": self.sess.area or "1",
+        }
+        p.update(self._auth())
+        try:
+            r = self.http.get(BASE, params=p, headers=self._cookie_hdr(),
+                              timeout=timeout)
+            j = json.loads(r.text)
+        except Exception:
+            return set()
+        out = set()
+        for k, v in (j or {}).items():
+            if isinstance(v, list):
+                for x in v:
+                    if isinstance(x, str):
+                        out.add(x.lower())
+        return out
+
     def owned_items(self, area: Optional[str] = None) -> dict[str, set[str]]:
         """返回 {类型: {道具ID...}}"""
         j = self._call(BASE_SLASH, {

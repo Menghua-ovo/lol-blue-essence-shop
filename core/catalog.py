@@ -59,12 +59,23 @@ class Item:
     def purchasable(self) -> bool:
         """能否购买。
 
-        实测结论（客户端日志 purchase.notEnoughCurrency）：
-        炫彩没有原皮、甚至没有英雄，服务端也**只校验余额**，不拦购买。
-        所以这里不再要求「有英雄+有原皮」，只要求未拥有且有价。
+        实测结论（客户端日志）：
+            余额不足      → purchase.notEnoughCurrency
+            缺前置物品    → purchase.summonerMissingRequiredItems
+        服务端校验顺序是「先余额、后前置物品」。
+
+        所以炫彩必须同时满足：有该英雄 + 有该皮肤（原皮），否则买不了。
         """
         if self.owned:
             return False
+        if self.category == CAT_CHROMA:
+            if not self.champion_owned:
+                return False
+            if not self.skin_owned:
+                return False
+        elif self.category == CAT_CHAMPION:
+            if self.champion_owned:
+                return False
         return self.be_buyable
 
     @property
@@ -75,12 +86,11 @@ class Item:
             return self.note
         if not self.be_buyable:
             return "仅点券"
-        # 提示前置条件（但仍可购买，只是买了暂时用不了）
         if self.category == CAT_CHROMA:
             if not self.champion_owned:
-                return "可购买·缺英雄"
+                return "缺英雄"
             if not self.skin_owned:
-                return "可购买·缺原皮"
+                return "缺原皮"
         return "可购买"
 
     @property

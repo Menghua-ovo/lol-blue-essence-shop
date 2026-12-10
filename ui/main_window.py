@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 import traceback
 from typing import Optional
@@ -15,6 +16,7 @@ from PySide6.QtCore import (QObject, QRunnable, QSize, Qt, QThread, QThreadPool,
                             QTimer, Signal, Slot)
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
+                               QInputDialog,
                                QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
@@ -121,20 +123,36 @@ def fmt_int(n) -> str:
     return "—" if n is None else f"{int(n):,}"
 
 
+_LOG_LOCK = threading.Lock()
+_LOG_DIR_CACHE: list = []
+
+
 def _logfile(msg: str) -> None:
-    """写诊断日志到 %LOCALAPPDATA%\\ChromaShopHelper\\app.log（打包后没有控制台）。"""
+    """写诊断日志（线程安全）。
+
+    修复：多个工作线程同时写同一个文件会导致 access violation
+    （实测 crash.log 里出现过 Windows fatal exception），
+    所以加锁，且目录只创建一次。
+    """
     try:
-        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        d = os.path.join(root, "ChromaShopHelper")
-        os.makedirs(d, exist_ok=True)
+        if not _LOG_DIR_CACHE:
+            root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            d = os.path.join(root, "ChromaShopHelper")
+            try:
+                os.makedirs(d, exist_ok=True)
+            except Exception:
+                pass
+            _LOG_DIR_CACHE.append(d)
+        d = _LOG_DIR_CACHE[0]
         p = os.path.join(d, "app.log")
-        try:
-            if os.path.getsize(p) > 512 * 1024:
-                os.replace(p, p + ".1")
-        except Exception:
-            pass
-        with open(p, "a", encoding="utf-8") as f:
-            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+        with _LOG_LOCK:
+            try:
+                if os.path.getsize(p) > 512 * 1024:
+                    os.replace(p, p + ".1")
+            except Exception:
+                pass
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
     except Exception:
         pass
 
@@ -248,6 +266,38 @@ class OpenWorker(QObject):
             pass
 
 
+class RefreshWorker(QObject):
+    """后台刷新拥有状态（避免 LCU 慢时卡死界面）。"""
+
+    finished = Signal(int)      # 新增已拥有数量
+    failed = Signal(str)
+
+    def __init__(self, catalog, lcu, dao=None):
+        super().__init__()
+        self.catalog = catalog
+        self.lcu = lcu
+        self.dao = dao
+
+    @Slot()
+    def run(self):
+        try:
+            n = market_mod.refresh_owned(self.catalog, self.lcu, self.dao)
+        except BaseException as e:
+            try:
+                _write_crash("RefreshWorker.run", e)
+            except Exception:
+                pass
+            try:
+                self.failed.emit(f"{type(e).__name__}: {e}")
+            except Exception:
+                pass
+            return
+        try:
+            self.finished.emit(int(n or 0))
+        except Exception:
+            pass
+
+
 class ConfirmDialog(QDialog):
     def __init__(self, items, essence: int, dry_run: bool, parent=None,
                  quantity: int = 1):
@@ -341,6 +391,9 @@ class MainWindow(QMainWindow):
         self._buy_thread: Optional[QThread] = None
         self._login_thread: Optional[QThread] = None
         self.cart: dict = {}
+        self._reload_pending = False
+        self._manual_essence = 0
+        self._reload_pending_force = False
         self._open_thread: Optional[QThread] = None
         self._open_worker = None
         self._login_worker = None
@@ -550,6 +603,12 @@ class MainWindow(QMainWindow):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, m=mode: self._select_all(m))
             blo.addWidget(b)
+
+        self.btn_budget = QPushButton("按余额全选")
+        self.btn_budget.setToolTip(
+            "自动勾选当前精粹买得起的商品（便宜的优先，尽量多买）；已放进购物车的会先扣掉")
+        self.btn_budget.clicked.connect(self._select_by_budget)
+        blo.addWidget(self.btn_budget)
         self.btn_cart = QPushButton("购物车 (0)")
         self.btn_cart.setToolTip("查看/修改购物车，结算下单")
         self.btn_cart.clicked.connect(self.open_cart)
@@ -580,7 +639,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.5.2  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.6.3  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -857,30 +916,60 @@ class MainWindow(QMainWindow):
 
     # ---------------- 加载 ----------------
     def quick_refresh(self):
-        """买完之后的**增量刷新**：只重查拥有状态，不重建商品列表。"""
-        if not self.catalog or not self.lcu:
-            return
-        t0 = time.time()
-        self._log("正在刷新拥有状态…")
-        try:
-            n = market_mod.refresh_owned(self.catalog, self.lcu)
-        except Exception as e:
-            self._log(f"刷新失败：{e}")
-            _write_crash("quick_refresh", e)
-            return
+        """买完之后的**增量刷新**（后台线程，绝不阻塞界面）。
 
-        # 已拥有的从勾选里去掉
+        只重查「拥有状态 + 余额」，不重建商品列表。
+        """
+        if not self.catalog or (not self.lcu and not self.dao):
+            return
+        if getattr(self, "_refresh_thread", None) is not None:
+            return          # 上一次还在跑，忽略
+
+        self._refresh_t0 = time.time()
+        self._log("正在刷新拥有状态…")
+        self._refresh_thread = QThread(self)
+        self._refresh_worker = RefreshWorker(self.catalog, self.lcu, self.dao)
+        self._refresh_worker.moveToThread(self._refresh_thread)
+        self._refresh_thread.started.connect(self._refresh_worker.run)
+        self._refresh_worker.finished.connect(self._on_refresh_done)
+        self._refresh_worker.failed.connect(self._on_refresh_fail)
+        self._refresh_thread.start()
+
+    @Slot(int)
+    def _on_refresh_done(self, n):
+        if self._refresh_thread:
+            self._refresh_thread.quit()
+            self._refresh_thread.wait(1500)
+            self._refresh_thread = None
+            self._refresh_worker = None
+        if not self.catalog:
+            return
         gone = {o.item_key for o in self.catalog.offers if o.owned}
         self.checked -= gone
-
-        self.lbl_essence.setText(f"蓝色精粹 {fmt_int(self.catalog.blue_essence)}")
+        self.lbl_essence.setText(
+            f"蓝色精粹 {fmt_int(self.catalog.blue_essence)}")
         self._rebuild_cat_buttons()
         self._rebuild()
-        self._log(f"✓ 刷新完成（新增 {n} 项已拥有，用时 {time.time()-t0:.1f}s）")
+        dt = time.time() - getattr(self, "_refresh_t0", time.time())
+        self._log(f"✓ 刷新完成（新增 {n} 项已拥有，用时 {dt:.1f}s）")
+
+    @Slot(str)
+    def _on_refresh_fail(self, msg):
+        if self._refresh_thread:
+            self._refresh_thread.quit()
+            self._refresh_thread.wait(1500)
+            self._refresh_thread = None
+            self._refresh_worker = None
+        self._log(f"刷新失败：{msg.splitlines()[0]}")
+        self._log("（客户端可能没响应，稍后按 F5 重试即可，不影响已买到的）")
 
     def reload(self, force: bool = False):
         """刷新。已有数据时走增量刷新（快），force=True 才完整重建。"""
         if self._loading:
+            # 正在加载时又来了新请求（比如启动时先 reload 了 sess=None，
+            # 随后 _auto_start 拿到会话又要 reload）→ 记下来，等这次加载完重跑
+            self._reload_pending = True
+            self._reload_pending_force = force
             return
         # 已有数据 → 只刷拥有状态，秒出
         if self.catalog is not None and self.lcu is not None and not force:
@@ -955,7 +1044,12 @@ class MainWindow(QMainWindow):
             self._load_thread = None
             self._load_worker = None
 
-    @Slot(str)
+        # 加载期间有新请求（如启动时 sess=None 的首次加载）→ 用新会话重跑
+        if getattr(self, "_reload_pending", False):
+            self._reload_pending = False
+            f = getattr(self, "_reload_pending_force", True)
+            QTimer.singleShot(50, lambda: self.reload(force=f))
+
     def _on_load_fail(self, msg):
         self._loading = False
         self.btn_refresh.setEnabled(True)
@@ -1269,6 +1363,8 @@ class MainWindow(QMainWindow):
         items = [self.item_by_id[i] for i in self.checked if i in self.item_by_id]
         total = sum(i.price for i in items)
         ess = self.catalog.blue_essence if self.catalog else 0
+        if not ess and getattr(self, "_manual_essence", 0):
+            ess = self._manual_essence
         txt = f"已选 {len(items)} 项 · 合计 {fmt_int(total)} 蓝色精粹"
         if items and ess:
             left = ess - total
@@ -1277,6 +1373,73 @@ class MainWindow(QMainWindow):
                      else f"<span style='color:{C_RED}'>缺 {fmt_int(-left)}</span>") + "）")
         self.lbl_sel.setText(txt)
         self.btn_add.setEnabled(bool(items) and not self._loading)
+
+    def _select_by_budget(self):
+        """按当前精粹余额自动全选（便宜的优先，尽量多买）。
+
+        会先扣掉购物车里已占用的精粹，只选当前筛选结果里买得起的。
+        """
+        if not self.catalog:
+            QMessageBox.information(self, "提示", "数据还没加载完，稍等一下。")
+            return
+        ess = self.catalog.blue_essence or 0
+        if ess <= 0:
+            # 客户端没连上时读不到余额 → 让用户手动填一个
+            v, ok = QInputDialog.getInt(
+                self, "手动输入精粹余额",
+                "没读到你的蓝色精粹余额（游戏客户端可能没连上）。\n\n"
+                "你可以手动输入当前精粹数量，软件会按这个数额全选：",
+                0, 0, 100000000, 1000)
+            if not ok or v <= 0:
+                return
+            ess = v
+            self._manual_essence = v
+            self._log(f"手动设置精粹余额：{fmt_int(v)}")
+
+        cart_total = sum(o.price * q for o, q in self._cart_offers())
+        budget = max(0, ess - cart_total)
+        if budget <= 0:
+            QMessageBox.information(
+                self, "余额已用完",
+                f"购物车已占用 {fmt_int(cart_total)} 精粹，"
+                f"余额 {fmt_int(ess)} 不够再买了。")
+            return
+
+        items = [o for o in self._filtered()
+                 if o.purchasable and not o.owned
+                 and o.item_key not in self.cart]
+        if not items:
+            QMessageBox.information(
+                self, "没有可买的",
+                "当前筛选结果里没有可购买的商品。\n\n"
+                "试试换个分类或清掉搜索条件。")
+            return
+
+        # 便宜的优先 → 同样余额买得更多
+        items.sort(key=lambda o: (o.price, o.name))
+        chosen, used = [], 0
+        for o in items:
+            if used + o.price <= budget:
+                chosen.append(o)
+                used += o.price
+
+        if not chosen:
+            cheapest = items[0]
+            QMessageBox.information(
+                self, "余额不够",
+                f"剩余可用 {fmt_int(budget)} 精粹，"
+                f"最便宜的也要 {fmt_int(cheapest.price)}。")
+            return
+
+        self.checked = {o.item_key for o in chosen}
+        self.tree.blockSignals(True)
+        for iid, w in self._build_by_id.items():
+            w.setCheckState(0, Qt.Checked if iid in self.checked else Qt.Unchecked)
+        self.tree.blockSignals(False)
+        self._update_sel()
+        self._log(
+            f"按余额全选：勾选 {len(chosen)} 项，合计 {fmt_int(used)} 精粹"
+            f"（可用 {fmt_int(budget)}，剩余 {fmt_int(budget - used)}）")
 
     def _select_all(self, mode: str):
         if not self.catalog:
@@ -1636,11 +1799,15 @@ class MainWindow(QMainWindow):
         if getattr(self, "_open_thread", None) is not None:
             return
 
+        self.statusBar().showMessage("正在读取战利品…")
+        QApplication.processEvents()
         try:
             chests = loot_mod.list_chests(self.lcu)
         except Exception as e:
             self._log(f"✗ 读取战利品失败：{e}")
+            self.statusBar().showMessage("读取战利品失败")
             return
+        self.statusBar().clearMessage()
 
         if not chests:
             QMessageBox.information(

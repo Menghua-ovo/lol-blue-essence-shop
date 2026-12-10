@@ -89,12 +89,31 @@ class Offer:
 
     @property
     def purchasable(self) -> bool:
-        """能否购买。实测：炫彩没有原皮/英雄也能买，服务端只校验余额。"""
-        return self.be_buyable and not self.owned
+        """能否购买。
+
+        炫彩需要「有英雄 + 有原皮」，服务端会校验
+        purchase.summonerMissingRequiredItems。
+        """
+        if self.owned:
+            return False
+        if not self.be_buyable:
+            return False
+        if self.category == CAT_CHROMA:
+            it = self.lcu_item
+            if it is not None:
+                if getattr(it, "champion_owned", None) is False:
+                    return False
+                if getattr(it, "skin_owned", None) is False:
+                    return False
+        elif self.category == CAT_CHAMPION:
+            it = self.lcu_item
+            if it is not None and getattr(it, "champion_owned", None) is True:
+                return False
+        return True
 
     @property
     def lack_hint(self) -> str:
-        """前置条件提示（不影响购买）。"""
+        """前置条件提示。"""
         if self.category != CAT_CHROMA:
             return ""
         it = self.lcu_item
@@ -115,12 +134,22 @@ class Offer:
         if not self.be_buyable:
             return "不可购买"
         h = self.lack_hint
-        base = "可购买 · 限购1" if self.buy_limit == 1 else "可购买"
-        return f"{base} · {h}" if h else base
+        if h:
+            return h
+        return "可购买 · 限购1" if self.buy_limit == 1 else "可购买"
 
     @property
     def group_champion(self) -> str:
         return self.champion_name or "未归类"
+
+
+def _strip_champ(name: str, *champ_variants: str) -> str:
+    """从商品名里去掉英雄名，剩下的当皮肤/炫彩名。"""
+    out = name or ""
+    for v in champ_variants:
+        if v and v in out:
+            out = out.replace(v, "")
+    return out.strip(" -·")
 
 
 def classify(g: Goods) -> str:
@@ -137,10 +166,12 @@ def classify(g: Goods) -> str:
     if cid == "4":
         return CAT_LOOT
     if cid == "2":
-        # 皮肤类里区分炫彩
-        if any(k in n for k in ("炫彩", "炫装")) or g.price in (10000,):
+        # iSubCategoryId: 1=皮肤  2=炫彩
+        sub = str(g.raw.get("iSubCategoryId") or "")
+        if sub == "2":
             return CAT_CHROMA
-        return CAT_CHROMA
+        # 皮肤（如 150000 精粹的海牛狼人/铁锈布里茨）归到「其他」
+        return CAT_OTHER
     return CAT_OTHER
 
 
@@ -190,12 +221,19 @@ def find_area(dao: DaoJu, max_area: int = 20) -> str:
 
 def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
           include_lcu: bool = True) -> Market:
-    """构建市场：**LCU 为主，道聚城补充**。
+    """构建市场：**道聚城为主，LCU 补充**。
 
-    dao 可以为 None（未登录道聚城）：
-        · LCU 商品照常加载并购买（2000 精粹炫彩、英雄、星碑）
-        · 道聚城独家商品（神秘Q版图标等）从**内置商品库**读出来展示，
-          但标记为「需登录」不能买
+    为什么道聚城为主：
+        · 道聚城不校验原皮肤 → 缺原皮的炫彩也能买（LCU 会拒绝）
+        · LCU 连续下单会僵死，道聚城通道更稳
+        · 道聚城 queryuserinfo 能精确判断已拥有
+
+    LCU 只负责：
+        · 读取账号信息（名字/等级/精粹余额）
+        · 补充道聚城没有的商品
+        · 提供英雄中文名和原画
+
+    dao 可以为 None（未登录道聚城）：此时只能用 LCU + 内置商品库。
     """
     def tick(stage, cur=0, total=0):
         if progress:
@@ -203,22 +241,90 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
 
     m = Market()
     offers: list[Offer] = []
-    n_lcu = 0
     n_dao = 0
+    n_lcu = 0
 
-    # ---------- 1. LCU 商品（主）----------
+    # ---------- 1. 道聚城商品（主）----------
+    tick("加载商城商品库")
+    goods: list[Goods] = []
+    if dao is not None:
+        try:
+            if not dao.sess.area:
+                dao.sess.area = find_area(dao)
+            m.area = dao.sess.area
+            goods = dao.download_goods(progress=tick)
+        except Exception as e:
+            m.note = f"商城数据加载失败：{type(e).__name__}"
+    if not goods:
+        try:
+            goods = _load_builtin_goods()
+            if goods:
+                tick(f"使用内置商品库 {len(goods)} 项")
+        except Exception:
+            goods = []
+
+    # 已拥有清单（道聚城精确）
+    owned_uuid_set: set = set()
+    if dao is not None:
+        try:
+            tick("读取已拥有清单")
+            owned_uuid_set = dao.owned_uuids()
+            tick(f"已拥有 {len(owned_uuid_set)} 项")
+        except Exception:
+            owned_uuid_set = set()
+
+    tick("整理商城商品")
+    for g in goods:
+        if g.price <= 0:
+            continue
+        gcat = classify(g)
+        owned = bool(g.uuid and g.uuid in owned_uuid_set) if owned_uuid_set else False
+        o = Offer(
+            goods=g, source="daoju", name=g.name, price=g.price,
+            category=gcat, pic=g.pic, item_id=g.item_id,
+            buy_limit=g.buy_limit, owned=owned,
+        )
+        if dao is None or not dao.sess.ok:
+            o.note = "需登录"
+        offers.append(o)
+        n_dao += 1
+    tick(f"商城精粹商品 {n_dao} 个")
+
+    # ---------- 2. LCU（补充 + 账号信息）----------
     if include_lcu and lcu is not None:
         try:
-            tick("读取客户端商城")
-            from . import catalog as lcu_cat
-            cat = lcu_cat.build(lcu, progress=lambda s, c, t: tick(s, c, t))
-            m.summoner_name = cat.summoner_name
-            m.summoner_level = cat.summoner_level
-            m.blue_essence = cat.blue_essence
+            tick("读取账号信息")
+            try:
+                su = lcu.summoner()
+                nm = (su.get("gameName") or su.get("displayName") or "")
+                if su.get("tagLine"):
+                    nm += f"#{su.get('tagLine')}"
+                m.summoner_name = nm
+                m.summoner_level = int(su.get("summonerLevel") or 0)
+            except Exception:
+                pass
+            try:
+                w = lcu.wallet()
+                m.blue_essence = int(w.get("lol_blue_essence") or 0)
+            except Exception:
+                pass
             m.lcu_ok = True
 
+            # 补充道聚城没有的商品
+            tick("读取客户端商城")
+            from . import catalog as lcu_cat
+            cat = lcu_cat.build(lcu, progress=lambda st, c, t: tick(st, c, t))
+            if not m.summoner_name:
+                m.summoner_name = cat.summoner_name
+            if not m.blue_essence:
+                m.blue_essence = cat.blue_essence
+
+            have = {o.name for o in offers}
+            tick("补充客户端独有商品")
             for it in cat.items:
                 if not it.be_buyable:
+                    continue
+                if it.name in have:
                     continue
                 cname = it.category if it.category in CATEGORY_ORDER else CAT_OTHER
                 offers.append(Offer(
@@ -232,61 +338,96 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
                     colors=tuple(getattr(it, "colors", ()) or ()),
                 ))
                 n_lcu += 1
-            tick(f"客户端商品 {n_lcu} 个")
+            tick(f"补充客户端商品 {n_lcu} 个")
         except ClientNotFound:
-            m.note = "客户端未连接：只能显示商城商品"
+            m.note = m.note or "客户端未连接：仅显示商城商品"
         except Exception as e:
-            m.note = f"客户端数据读取失败：{type(e).__name__}"
+            m.note = m.note or f"客户端数据读取失败：{type(e).__name__}"
 
-    # ---------- 2. 道聚城商品（补充 LCU 没有的）----------
-    tick("加载商城商品库")
-    goods: list[Goods] = []
-    if dao is not None:
+    # ---------- 3. 给道聚城商品补英雄名（归属列 + 按英雄分组）----------
+    if lcu is not None:
         try:
-            if not dao.sess.area:
-                dao.sess.area = find_area(dao)
-            m.area = dao.sess.area
-            goods = dao.download_goods(progress=tick)
-        except Exception as e:
-            m.note = m.note or f"商城数据加载失败：{type(e).__name__}"
-    if not goods:
-        # 未登录 / 网络失败 → 用内置商品库，保证能展示
-        try:
-            goods = _load_builtin_goods()
-            if goods:
-                tick(f"使用内置商品库 {len(goods)} 项")
-        except Exception:
-            goods = []
+            champ_by_id: dict = {}
+            champ_names = set()
+            try:
+                for c in lcu.get(
+                        "/lol-game-data/assets/v1/champion-summary.json",
+                        timeout=40) or []:
+                    cid = c.get("id")
+                    if not isinstance(cid, int) or cid <= 0:
+                        continue
+                    title = (c.get("name") or "").strip()
+                    real = (c.get("description") or "").strip()
+                    champ_by_id[cid] = {
+                        "display": f"{title} {real}".strip()
+                        if real and real != title else title,
+                        "real": real or title,
+                        "title": title,
+                    }
+                    for v in (title, real):
+                        if v:
+                            champ_names.add(v)
+            except Exception:
+                pass
 
-    try:
-        have = {o.name for o in offers}
-        tick("补充商城独占商品")
-        for g in goods:
-            if g.price <= 0:
-                continue
-            if g.name in have:
-                continue
-            o = Offer(
-                goods=g, source="daoju", name=g.name, price=g.price,
-                category=classify(g), pic=g.pic, item_id=g.item_id,
-                buy_limit=g.buy_limit,
-            )
-            if dao is None or not dao.sess.ok:
-                o.note = "需登录"
-            offers.append(o)
-            n_dao += 1
-        tick(f"补充商城商品 {n_dao} 个")
-    except Exception:
-        pass
-
-    if not m.summoner_name and dao is not None and dao.sess.role_name:
-        m.summoner_name = dao.sess.role_name
-    if not m.blue_essence and lcu is not None:
-        try:
-            w = lcu.wallet()
-            m.blue_essence = int(w.get("lol_blue_essence") or 0)
+            tick("补充英雄归属")
+            ordered = sorted(champ_names, key=len, reverse=True)
+            for o in offers:
+                if o.source != "daoju" or o.champion_name:
+                    continue
+                # 英雄类：商品名本身就是英雄名
+                if o.category == CAT_CHAMPION:
+                    o.champion_name = o.name.strip()
+                    continue
+                # 只有「炫彩」和「永恒星碑」才按英雄归属
+                # （神秘Q版图标是地区主题、图标/守卫/符文页也不是英雄专属）
+                if o.category not in (CAT_CHROMA, CAT_STATSTONE):
+                    continue
+                # 优先用商品自带的英雄 ID（最准）
+                yx = None
+                if o.goods is not None:
+                    yx = o.goods.raw.get("yx_relation_itemid")
+                try:
+                    cid = int(yx) if yx not in (None, "", 0) else 0
+                except Exception:
+                    cid = 0
+                if cid and cid in champ_by_id:
+                    info = champ_by_id[cid]
+                    o.champion_name = info["real"] or info["display"]
+                    o.skin_name = _strip_champ(o.name, info["title"],
+                                               info["real"])
+                    continue
+                # 兜底：名字匹配（单字名要求独立成词）
+                toks = o.name.replace("-", " ").split()
+                hit = None
+                for cn in ordered:
+                    if len(cn) == 1:
+                        if cn in toks:
+                            hit = cn
+                            break
+                    elif cn in o.name:
+                        hit = cn
+                        break
+                if hit is None:
+                    # 前缀兜底：「蒙多」→「蒙多医生」，「烈娜塔」→「烈娜塔·格拉斯克」
+                    for tk in toks:
+                        if len(tk) < 2 or "礼包" in tk or "星碑" in tk:
+                            continue
+                        for cn in ordered:
+                            if len(cn) > len(tk) and cn.startswith(tk):
+                                hit = cn
+                                break
+                        if hit:
+                            break
+                if hit:
+                    o.champion_name = hit
+                    o.skin_name = o.name.replace(hit, "").strip(" -·")
         except Exception:
             pass
+
+    # 兜底账号信息
+    if not m.summoner_name and dao is not None and dao.sess.role_name:
+        m.summoner_name = dao.sess.role_name
 
     tick("排序")
     offers.sort(key=lambda x: (CATEGORY_ORDER.index(x.category)
@@ -313,15 +454,37 @@ def _load_builtin_goods() -> list[Goods]:
     return parse_goodsfile(raw)
 
 
-def refresh_owned(m: Market, lcu: LCU) -> int:
+def refresh_owned(m: Market, lcu: Optional[LCU] = None,
+                  dao=None) -> int:
     """**增量刷新**：只重查「已拥有」状态和余额，不重建商品列表。
 
     买完之后用这个，比完整 build 快一个数量级（0.3s vs 2s+）。
     返回被标记为已拥有的条目数。
     """
-    if lcu is None or not m.offers:
+    if not m.offers:
         return 0
     changed = 0
+
+    # ---------- 道聚城商品：用 owned_uuids 精确刷新 ----------
+    if dao is not None:
+        try:
+            uuids = dao.owned_uuids()
+            if uuids:
+                for o in m.offers:
+                    if o.source != "daoju" or o.goods is None:
+                        continue
+                    uid = getattr(o.goods, "uuid", "")
+                    if not uid:
+                        continue
+                    was = o.owned
+                    o.owned = uid in uuids
+                    if o.owned and not was:
+                        changed += 1
+        except Exception:
+            pass
+
+    if lcu is None:
+        return changed
     try:
         # 余额
         try:
