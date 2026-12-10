@@ -115,5 +115,15 @@ if os.path.isdir(imf2):
 saved += rm(os.path.join(INNER, "shiboken6", "MSVCP140.dll"), "shiboken6/MSVCP140.dll")
 
 
+
+# 8) 第三方库的多余文件（测试/缓存）
+saved += rm(os.path.join(INNER, "websocket", "tests"), "websocket/tests/")
+saved += rm(os.path.join(INNER, "websocket", "_wsdump.py"), "websocket/_wsdump.py")
+for r, ds, fs in os.walk(INNER):
+    for d in list(ds):
+        if d == "__pycache__":
+            saved += rm(os.path.join(r, d), d)
+
+
 after = sz_mb(ROOT)
 print(f"\n精简后: {after:.2f} MB  (省了 {before - after:.2f} MB)")
