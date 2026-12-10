@@ -159,7 +159,8 @@ def buy_many(
             except Exception:
                 pass
 
-        res = buy_one(dao, o, quantity=quantity, dry_run=dry_run,
+        q = int(getattr(o, "cart_qty", quantity) or 1)
+        res = buy_one(dao, o, quantity=q, dry_run=dry_run,
                       lcu=lcu_holder.get("lcu"))
 
         # LCU 断连：等恢复后重试一次
@@ -171,7 +172,7 @@ def buy_many(
                 from .purchase import wait_client_back
                 if wait_client_back(lcu_holder, 40.0):
                     note("已恢复，重试")
-                    res = buy_one(dao, o, quantity=quantity, lcu=lcu_holder.get("lcu"))
+                    res = buy_one(dao, o, quantity=int(getattr(o, "cart_qty", 1) or 1), lcu=lcu_holder.get("lcu"))
             except Exception:
                 pass
 

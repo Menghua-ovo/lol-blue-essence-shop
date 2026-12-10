@@ -32,6 +32,8 @@ from core.market import (CAT_CHAMPION, CAT_CHROMA, CAT_ICON, CAT_LOOT,
                          CAT_OTHER, CAT_STATSTONE, CATEGORY_ORDER, Market,
                          Offer)
 from core.purchase_dao import BuyResult
+from ui.cart import CartDialog
+from ui.login_dialog import LoginDialog
 
 APP_TITLE = "精粹商店助手"
 AUTHOR = "Github@menghua-ovo"
@@ -177,22 +179,6 @@ class BuyWorker(QObject):
         self.finished.emit(res)
 
 
-class LoginWorker(QObject):
-    """后台线程里跑浏览器登录，避免阻塞 UI。"""
-    finished = Signal(object)     # Session 或 None
-    notice = Signal(str)
-
-    def run(self):
-        try:
-            sess = login_mod.login_via_browser(
-                timeout=300,
-                on_status=lambda m: self.notice.emit(m))
-            self.finished.emit(sess)
-        except Exception as e:
-            self.notice.emit(f"登录异常：{type(e).__name__}: {e}")
-            self.finished.emit(None)
-
-
 class OpenWorker(QObject):
     """后台开箱（LCU 战利品 craft）。"""
     progress = Signal(int, int, object)
@@ -304,6 +290,7 @@ class MainWindow(QMainWindow):
         self._load_worker: Optional[LoadWorker] = None
         self._buy_thread: Optional[QThread] = None
         self._login_thread: Optional[QThread] = None
+        self.cart: dict = {}
         self._open_thread: Optional[QThread] = None
         self._open_worker = None
         self._login_worker = None
@@ -507,27 +494,16 @@ class MainWindow(QMainWindow):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, m=mode: self._select_all(m))
             blo.addWidget(b)
-        qty_lbl = QLabel("数量")
-        qty_lbl.setStyleSheet(f"color:{C_TEXT2};font-size:12.5px;")
-        blo.addWidget(qty_lbl)
-        self.spin_qty = QSpinBox()
-        self.spin_qty.setRange(1, 20)
-        self.spin_qty.setValue(1)
-        self.spin_qty.setFixedWidth(62)
-        self.spin_qty.setToolTip("每个商品买几个（神秘Q版图标等限购商品通常为 1）")
-        self.spin_qty.valueChanged.connect(self._update_sel)
-        blo.addWidget(self.spin_qty)
+        self.btn_cart = QPushButton("购物车 (0)")
+        self.btn_cart.setToolTip("查看/修改购物车，结算下单")
+        self.btn_cart.clicked.connect(self.open_cart)
+        blo.addWidget(self.btn_cart)
 
-        self.chk_dry = QCheckBox("预演模式")
-        self.chk_dry.setChecked(True)
-        self.chk_dry.setToolTip("只统计花费，不真正下单")
-        self.chk_dry.stateChanged.connect(self._update_sel)
-        blo.addWidget(self.chk_dry)
-
-        self.btn_buy = QPushButton("预演")
-        self.btn_buy.setObjectName("Primary")
-        self.btn_buy.clicked.connect(self.do_buy)
-        blo.addWidget(self.btn_buy)
+        self.btn_add = QPushButton("加入购物车")
+        self.btn_add.setObjectName("Primary")
+        self.btn_add.setToolTip("把勾选的商品放进购物车")
+        self.btn_add.clicked.connect(self.add_to_cart)
+        blo.addWidget(self.btn_add)
         root.addWidget(bottom)
 
         self.log = QPlainTextEdit()
@@ -1185,8 +1161,7 @@ class MainWindow(QMainWindow):
                     (f"剩余 {fmt_int(left)}" if left >= 0
                      else f"<span style='color:{C_RED}'>缺 {fmt_int(-left)}</span>") + "）")
         self.lbl_sel.setText(txt)
-        self.btn_buy.setEnabled(bool(items) and not self._loading)
-        self.btn_buy.setText("购买" if not self.chk_dry.isChecked() else "预演")
+        self.btn_add.setEnabled(bool(items) and not self._loading)
 
     def _select_all(self, mode: str):
         if not self.catalog:
@@ -1293,7 +1268,9 @@ class MainWindow(QMainWindow):
         self._fetch_asset(path)
 
     # ---------------- 购买 ----------------
-    def do_buy(self):
+    # ---------------- 购物车 ----------------
+    def add_to_cart(self):
+        """把勾选的商品放进购物车。"""
         if not self.catalog:
             QMessageBox.information(self, "提示", "数据还没加载完，稍等一下。")
             return
@@ -1304,23 +1281,83 @@ class MainWindow(QMainWindow):
         if not offers:
             QMessageBox.information(
                 self, "还没选商品",
-                "请先在列表里勾选要买的商品。\n\n"
+                "请先在列表里勾选要加购物车的商品。\n\n"
                 "也可以点「全选可购买」或「全选当前筛选」。")
             return
-        offers.sort(key=lambda o: o.price)
 
-        # 道聚城独家商品需要登录才能下单
-        need_login = [o for o in offers if getattr(o, "source", "") == "daoju"]
+        added = 0
+        for o in offers:
+            if not o.purchasable:
+                continue
+            if o.item_key in self.cart:
+                continue
+            self.cart[o.item_key] = 1
+            added += 1
+
+        # 加完清空列表勾选，方便继续挑别的分类
+        self.checked.clear()
+        self._rebuild()
+        self._update_cart_btn()
+
+        skip = len(offers) - added
+        msg = f"已加入购物车 {added} 项"
+        if skip:
+            msg += f"（{skip} 项已在车里或不可买，跳过）"
+        self._log(msg)
+        self.statusBar().showMessage(msg, 4000)
+
+    def _cart_offers(self):
+        """购物车里的 [(offer, qty), ...]"""
+        out = []
+        for key, qty in self.cart.items():
+            o = self.item_by_id.get(key)
+            if o is not None:
+                out.append((o, qty))
+        out.sort(key=lambda x: x[0].price)
+        return out
+
+    def _update_cart_btn(self):
+        n = len(self.cart)
+        self.btn_cart.setText(f"购物车 ({n})" if n else "购物车")
+        total = sum(o.price * q for o, q in self._cart_offers())
+        if n:
+            self.btn_cart.setToolTip(
+                f"购物车 {n} 种，合计 {fmt_int(total)} 蓝色精粹\n点击查看/修改")
+        else:
+            self.btn_cart.setToolTip("购物车是空的")
+
+    def open_cart(self):
+        """打开购物车面板（可增删改数量、结算）。"""
+        items = self._cart_offers()
+        if not items:
+            QMessageBox.information(
+                self, "购物车是空的",
+                "先在列表里勾选商品，点「加入购物车」。")
+            return
+        ess = self.catalog.blue_essence if self.catalog else 0
+        dlg = CartDialog(items, ess, self)
+        accepted = dlg.exec() == QDialog.Accepted
+        final = dlg.result_items()
+
+        # 无论结算还是关闭，都把改动同步回来
+        self.cart = {o.item_key: q for o, q in final}
+        self._update_cart_btn()
+
+        if not accepted or not final:
+            return
+
+        # 道聚城独家商品需要登录
+        need_login = [o for o, _ in final if getattr(o, "source", "") == "daoju"]
         if need_login and (not self.dao or not self.sess or not self.sess.ok):
             box = QMessageBox(self)
             box.setWindowTitle("需要登录")
             box.setIcon(QMessageBox.Information)
-            box.setText(f"选中的商品里有 {len(need_login)} 个需要登录道聚城才能购买")
+            box.setText(f"购物车里有 {len(need_login)} 个商品需要登录道聚城")
             box.setInformativeText(
                 "（神秘Q版图标、图标、守卫、头衔等是商城独家商品）\n\n"
-                "要先登录，还是只买客户端商品？")
+                "要先登录，还是只结算客户端商品？")
             b_login = box.addButton("去登录", QMessageBox.AcceptRole)
-            b_drop = box.addButton("只买客户端商品", QMessageBox.ActionRole)
+            b_drop = box.addButton("只结算客户端商品", QMessageBox.ActionRole)
             box.addButton("取消", QMessageBox.RejectRole)
             box.exec()
             clicked = box.clickedButton()
@@ -1328,29 +1365,44 @@ class MainWindow(QMainWindow):
                 self.do_login()
                 return
             if clicked is b_drop:
-                offers = [o for o in offers if getattr(o, "source", "") != "daoju"]
-                if not offers:
+                final = [(o, q) for o, q in final
+                         if getattr(o, "source", "") != "daoju"]
+                if not final:
                     return
             else:
                 return
 
-        dry = self.chk_dry.isChecked()
-        qty = self.spin_qty.value()
+        self._start_buy(final)
 
-        if ConfirmDialog(offers, self.catalog.blue_essence, dry, self,
-                         quantity=qty).exec() != QDialog.Accepted:
+    def _start_buy(self, items):
+        """真正下单。items = [(offer, qty), ...]"""
+        total = sum(o.price * q for o, q in items)
+        n = sum(q for _, q in items)
+        if QMessageBox.question(
+                self, "确认结算",
+                f"即将花费 {fmt_int(total)} 蓝色精粹，"
+                f"购买 {len(items)} 种共 {n} 件。\n\n确定吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No) != QMessageBox.Yes:
             return
 
-        total_cost = sum(o.price for o in offers) * qty
+        offers = []
+        for o, q in items:
+            try:
+                o.cart_qty = int(q)
+            except Exception:
+                pass
+            offers.append(o)
+
         self.pbar.setVisible(True)
         self.pbar.setMaximum(len(offers))
         self.pbar.setValue(0)
-        self.btn_buy.setEnabled(False)
-        self._log(("预演" if dry else "开始购买") +
-                  f"：{len(offers)} 项 x {qty} = 合计 {fmt_int(total_cost)} 蓝色精粹")
+        self.btn_add.setEnabled(False)
+        self.btn_cart.setEnabled(False)
+        self._log(f"开始购买：{len(offers)} 种共 {n} 件，合计 {fmt_int(total)} 蓝色精粹")
 
         self._buy_thread = QThread(self)
-        self._buy_worker = BuyWorker(self.dao, offers, dry, 0.8, qty, self.lcu)
+        self._buy_worker = BuyWorker(self.dao, offers, False, 0.8, 1, self.lcu)
         self._buy_worker.moveToThread(self._buy_thread)
         self._buy_thread.started.connect(self._buy_worker.run)
         self._buy_worker.progress.connect(self._on_buy_progress)
@@ -1358,7 +1410,7 @@ class MainWindow(QMainWindow):
         self._buy_worker.finished.connect(self._on_buy_done)
         self._buy_thread.start()
 
-    @Slot(int, int, object)
+
     def _on_buy_progress(self, idx, total, res: BuyResult):
         self.pbar.setValue(idx)
         self._log(f"{'OK' if res.ok else 'X'} [{idx}/{total}] {res.offer.name} — {res.message}")
@@ -1369,6 +1421,17 @@ class MainWindow(QMainWindow):
         skip = sum(1 for r in results if r.skipped)
         fail = sum(1 for r in results if not r.ok)
         self._log(f"完成：成功 {ok}，跳过 {skip}，失败 {fail}")
+
+        # 已买到/已拥有的从购物车移除
+        bought_keys = set()
+        for r in results:
+            if (r.ok or r.skipped) and r.offer is not None:
+                bought_keys.add(getattr(r.offer, "item_key", None))
+        if bought_keys:
+            for k in list(self.cart.keys()):
+                if k in bought_keys:
+                    self.cart.pop(k, None)
+            self._update_cart_btn()
 
         # 买了盲盒（神秘Q版图标/宝箱类）→ 提示去开箱
         bought_chest = False
@@ -1393,12 +1456,13 @@ class MainWindow(QMainWindow):
             if box.clickedButton() is b_now:
                 self.do_open_chests()
         self.pbar.setVisible(False)
-        self.btn_buy.setEnabled(True)
+        self.btn_add.setEnabled(True)
+        self.btn_cart.setEnabled(True)
         if self._buy_thread:
             self._buy_thread.quit()
             self._buy_thread.wait(2000)
             self._buy_thread = None
-        if ok and not self.chk_dry.isChecked():
+        if ok:
             self.quick_refresh()
             QMessageBox.information(self, "完成", f"成功购买 {ok} 项。\n已刷新拥有状态。")
         else:
@@ -1497,20 +1561,33 @@ class MainWindow(QMainWindow):
 
     # ---------------- 登录 ----------------
     def do_login(self):
-        """打开浏览器登录道聚城（后台线程，绝不阻塞 UI）。"""
-        if getattr(self, "_login_thread", None) is not None:
-            return
-        self.btn_login.setEnabled(False)
-        self._log("正在打开内置登录窗口…（在里面登录即可，会自动读取）")
-        self.statusBar().showMessage("等待登录（在浏览器里完成后会自动继续）…")
+        """打开**内嵌浏览器**登录道聚城。
 
-        self._login_thread = QThread(self)
-        self._login_worker = LoginWorker()
-        self._login_worker.moveToThread(self._login_thread)
-        self._login_thread.started.connect(self._login_worker.run)
-        self._login_worker.notice.connect(lambda m: self.statusBar().showMessage(m))
-        self._login_worker.finished.connect(self._on_login_done)
-        self._login_thread.start()
+        浏览器直接嵌在对话框里（SetParent 方案），扫码即完成，
+        不弹独立窗口、不跳系统默认浏览器、不用复制 Cookie。
+        """
+        self.btn_login.setEnabled(False)
+        self._log("正在打开内置登录窗口…")
+        self.statusBar().showMessage("等待扫码登录…")
+        QApplication.processEvents()
+        try:
+            dlg = LoginDialog(self, timeout=300)
+            accepted = dlg.exec() == QDialog.Accepted
+            sess = dlg.session
+        except Exception as e:
+            self._log(f"✗ 登录窗口异常：{type(e).__name__}: {e}")
+            self.btn_login.setEnabled(True)
+            return
+        finally:
+            self.btn_login.setEnabled(True)
+
+        if not accepted or not sess:
+            self._log("✗ 登录取消或超时")
+            self.statusBar().showMessage("未登录")
+            return
+
+        # 直接复用已有的成功回调（它会保存 session 并刷新数据）
+        self._on_login_done(sess)
 
     @Slot(object)
     def _on_login_done(self, sess):

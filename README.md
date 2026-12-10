@@ -10,17 +10,17 @@
 
 **直接下载（推荐）**
 
-👉 **[ChromaShopHelper-v2.3-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.3/ChromaShopHelper-v2.3-win64.zip)** （28.5 MB）
+👉 **[ChromaShopHelper-v2.4-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.4/ChromaShopHelper-v2.4-win64.zip)** （28.5 MB）
 
 或前往 [Releases 页面](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases) 下载最新版。
 
 **使用步骤**
 
-1. 解压 `ChromaShopHelper-v2.3-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
+1. 解压 `ChromaShopHelper-v2.4-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
 2. 启动英雄联盟客户端并登录
 3. 双击 `精粹商店助手.exe`
-4. 首次点右上角 **「登录」**，在弹出的内置窗口里登录道聚城（微信 / QQ 均可），
-   登录成功后会自动读取，无需手动复制 Cookie
+4. 首次点右上角 **「登录」**，在弹出的窗口里扫码登录道聚城（微信 / QQ 均可），
+   登录成功后会自动读取，**无需手动复制 Cookie**
 5. 勾选商品 → 先点「预演」核对金额 → 取消预演模式 → 点「购买」
 
 > 环境要求：Windows 10 / 11 64 位，无需安装 Python、.NET、WebView2。
@@ -69,8 +69,8 @@ LCU 客户端商城（主）
 
 ### 购买
 
-- **预演模式**默认开启，只算总价不下单
-- **购买数量**可选 1–20（神秘Q版图标等限购商品默认 1）
+- **购物车**：勾选商品加入购物车，可在购物车里改数量、单独删除、清空
+- **结算前确认**：显示合计、余额、差额，余额不足会拦截
 - 二次确认弹窗：列出全部条目、合计、购买后余额；余额不足标红禁用
 - 中文错误提示：已拥有 / 精粹不足 / 余额不足 / 系统繁忙 / 不支持该支付
 - **自动重试**：道聚城限流（「系统繁忙」）用递增退避重试最多 5 次

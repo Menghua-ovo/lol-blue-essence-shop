@@ -59,19 +59,91 @@ def _registry_browsers() -> list[str]:
     return out
 
 
+def _glob_browsers() -> list[str]:
+    """扫目录找所有 msedge.exe / chrome.exe（含版本目录、EdgeCore）。
+
+    重点：Edge 浏览器被卸载后，**WebView2 Runtime 的 EdgeCore 目录里
+    仍留有完整的 msedge.exe**（很多系统组件依赖 WebView2，删不掉），
+    所以用它兜底，覆盖率接近 100%%。
+    """
+    import glob as _glob
+    out: list[str] = []
+    roots: list[str] = []
+    for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        v = os.environ.get(env)
+        if v:
+            roots.append(os.path.join(v, "Microsoft"))
+    pats = [
+        "Edge/Application*/**/msedge.exe",
+        "EdgeCore/**/msedge.exe",
+        "EdgeWebView/**/msedge.exe",
+    ]
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for pat in pats:
+            try:
+                out += _glob.glob(os.path.join(root, pat), recursive=True)
+            except Exception:
+                continue
+    # 只保留真的存在且是文件的
+    return [p for p in out if os.path.isfile(p)]
+
+
+def _registry_webview() -> list[str]:
+    """从 EdgeUpdate Clients 注册表读 WebView2 / Edge 的安装位置。"""
+    out: list[str] = []
+    try:
+        import winreg
+    except ImportError:
+        return out
+    # WebView2 Runtime 与 Edge 的 product GUID
+    guids = ("{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",   # WebView2 Runtime
+             "{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}")   # Edge Stable
+    keys = (
+        r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{}",
+        r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{}",
+    )
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for g in guids:
+            for kt in keys:
+                try:
+                    with winreg.OpenKey(root, kt.format(g)) as k:
+                        loc, _ = winreg.QueryValueEx(k, "location")
+                        if not loc:
+                            continue
+                        for tail in ("msedge.exe",
+                                     os.path.join("Application", "msedge.exe")):
+                            p = os.path.join(loc, tail)
+                            if os.path.isfile(p):
+                                out.append(p)
+                except Exception:
+                    continue
+    return out
+
+
 def _find_browsers() -> list[str]:
     """返回**所有**候选浏览器路径（按优先级，去重）。
 
+    覆盖顺序：
+        1. 注册表 App Paths（最准）
+        2. EdgeUpdate 注册表（WebView2 / Edge 安装位置）
+        3. 常见固定路径
+        4. **目录扫描**（版本目录、EdgeCore —— Edge 卸载后的兜底）
+        5. PATH
+
     支持 Edge / Chrome / Brave / 360极速 / 360安全 / QQ浏览器 / 搜狗 / Opera。
-    这些都是 Chromium 内核，支持 --app 和 --remote-debugging-port。
-    找不到就返回空列表（调用方会提示用户，而不是偷偷跳系统默认浏览器）。
+    全都找不到时返回空列表，调用方会明确提示用户，**不会静默跳系统默认浏览器**。
     """
     cands: list[str] = []
 
-    # 1) 注册表（最准）
+    # 1) 注册表 App Paths
     cands += _registry_browsers()
 
-    # 2) 常见安装路径
+    # 2) EdgeUpdate 注册表（WebView2 / Edge）
+    cands += _registry_webview()
+
+    # 3) 固定路径
     pf = os.environ.get("ProgramFiles", r"C:\Program Files")
     pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
     local = os.environ.get("LOCALAPPDATA", "")
@@ -84,18 +156,14 @@ def _find_browsers() -> list[str]:
         (local, r"Google\Chrome\Application\chrome.exe"),
         (pf, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
         (pf86, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-        # 360 极速浏览器（支持 CDP）
         (local, r"360Chrome\Chrome\Application\360chrome.exe"),
         (pf86, r"360Chrome\Chrome\Application\360chrome.exe"),
         (pf, r"360Chrome\Chrome\Application\360chrome.exe"),
         (pf86, r"360\360Chrome\Chrome\Application\360chrome.exe"),
-        # 360 安全浏览器
         (local, r"360Chrome\Chrome\Application\360se.exe"),
         (pf86, r"360\360se6\Application\360se.exe"),
-        # QQ 浏览器
         (pf, r"Tencent\QQBrowser\QQBrowser.exe"),
         (pf86, r"Tencent\QQBrowser\QQBrowser.exe"),
-        # 搜狗
         (pf, r"SogouExplorer\SogouExplorer.exe"),
         (pf86, r"SogouExplorer\SogouExplorer.exe"),
     ]
@@ -103,33 +171,43 @@ def _find_browsers() -> list[str]:
         if base:
             cands.append(os.path.join(base, tail))
 
-    # 3) PATH
+    # 4) 目录扫描兜底（EdgeCore / 版本目录）
+    cands += _glob_browsers()
+
+    # 5) PATH
     for exe in ("msedge.exe", "chrome.exe", "brave.exe", "360chrome.exe",
                 "QQBrowser.exe", "SogouExplorer.exe"):
         w = shutil.which(exe)
         if w:
             cands.append(w)
 
-    # 去重 + 只保留存在的
+    # 去重 + 只留存在的
     seen = set()
     out: list[str] = []
     for c in cands:
         if not c:
             continue
-        k = os.path.normcase(os.path.abspath(c))
+        try:
+            k = os.path.normcase(os.path.abspath(c))
+        except Exception:
+            continue
         if k in seen:
             continue
         seen.add(k)
         if os.path.isfile(c):
             out.append(c)
-    # Edge 优先，其次 Chrome，其余按原顺序
+
+    # 排序：正常 Edge > EdgeCore 的 msedge > Chrome > 其他
     def rank(p: str) -> int:
-        n = os.path.basename(p).lower()
-        if "msedge" in n:
+        low = p.lower().replace(chr(47), chr(92))
+        n = os.path.basename(low)
+        if n == "msedge.exe" and "edgecore" in low:
+            return 2          # WebView2 Runtime 的，放后面（怕它有特殊限制）
+        if n == "msedge.exe":
             return 0
         if n == "chrome.exe":
             return 1
-        return 2
+        return 3
     out.sort(key=rank)
     return out
 
@@ -602,8 +680,16 @@ def _fallback_loopback(*, timeout: float = 300.0,
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         if open_browser:
+            # 绝不用 webbrowser.open（会拉起系统默认浏览器 = 360/IE 等）
+            # 改用我们找到的 Chromium 以 --app 模式打开本地引导页
             try:
-                webbrowser.open(f"http://127.0.0.1:{port}/", new=2)
+                exes = _find_browsers()
+                if exes:
+                    subprocess.Popen(
+                        [exes[0], f"--app=http://127.0.0.1:{port}/",
+                         f"--user-data-dir={_profile_dir()}",
+                         "--no-first-run", "--window-size=720,760"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception:
                 pass
         if not ev.wait(timeout):
