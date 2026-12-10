@@ -1,0 +1,46 @@
+﻿# 开发探测脚本（含测试用票据，不公开）
+tools/
+
+# 打包产物
+build/
+dist/
+*.zip
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 虚拟环境
+.venv/
+venv/
+
+# 运行/开发产物
+*.log
+tmp/
+*.spec
+!精粹商店助手.spec
+
+# 原始商品库（已压缩进 assets/goods.json.gz，不入库）
+tblolGoods.json
+wx_goods.json
+cats.json
+opt_probe.json
+olistgoods.json
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 个人/敏感
+session.json
+creds.tmp
+*.env

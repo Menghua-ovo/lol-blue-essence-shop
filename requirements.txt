@@ -1,0 +1,4 @@
+PySide6-Essentials>=6.5
+requests>=2.28
+psutil>=5.9
+urllib3>=1.26

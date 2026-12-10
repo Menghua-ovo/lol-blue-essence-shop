@@ -1,0 +1,186 @@
+"""
+道聚城批量购买引擎
+
+相比 LCU 通道的优势：
+    · 走 Web 接口，不占 LCU 的 purchase 服务
+    · **不存在「买 8 个就僵死」的问题**
+    · 有频率限制（返回「系统繁忙」），用退避重试处理
+
+错误处理：
+    -6113 / "已经拥有"     → 跳过，标记已拥有
+    "系统繁忙"/"人数过多"    → 退避重试（最多 3 次，间隔递增）
+    其他                    → 记失败，继续下一个
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+from .daoju import DaoJu, DaoJuError, Goods
+
+
+@dataclass
+class BuyResult:
+    offer: object = None
+    ok: bool = False
+    skipped: bool = False
+    message: str = ""
+    quantity: int = 1
+
+
+def _is_busy(msg: str) -> bool:
+    """限流/繁忙类错误，重试有意义。"""
+    return any(k in msg for k in ("系统繁忙", "人数过多", "稍后再试", "繁忙",
+                                  "请稍后", "-990512", "-9905"))
+
+
+def _is_fatal(msg: str) -> bool:
+    """明确失败，重试无用。"""
+    return any(k in msg for k in ("不支持该支付方式", "不支持三级代币",
+                                  "不支持免费支付", "登录态", "余额不足"))
+
+
+def _is_owned(msg: str) -> bool:
+    return ("已经拥有" in msg or "已拥有" in msg or "already" in msg.lower()
+            or "-6113" in msg)
+
+
+def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
+            dry_run: bool = False, retries: int = 5,
+            lcu=None) -> BuyResult:
+    """买一个商品。
+
+    按 offer.source 分流：
+        daoju → 道聚城 Web 接口（不卡死，快速）
+        lcu   → 客户端 LCU purchase（2000 精粹炫彩只能这样买）
+    """
+    if dry_run:
+        total = offer.price * quantity
+        src = getattr(offer, "source_label", "")
+        tag = f"（{src}）" if src else ""
+        return BuyResult(offer, True, False,
+                         f"[预演] 将花费 {total} 蓝色精粹{tag}", quantity)
+
+    # ---- LCU 通道 ----
+    if getattr(offer, "source", "daoju") == "lcu":
+        if lcu is None:
+            return BuyResult(offer, False, False, "客户端未连接，无法购买该项", quantity)
+        try:
+            from .purchase import buy_one as lcu_buy_one
+            r = lcu_buy_one(lcu, offer.lcu_item, dry_run=False, timeout=15.0)
+            offer.owned = bool(r.ok and not r.skipped) or offer.owned
+            return BuyResult(offer, r.ok, r.skipped, r.message, quantity)
+        except Exception as e:
+            return BuyResult(offer, False, False,
+                             f"{type(e).__name__}: {str(e)[:80]}", quantity)
+
+    # ---- 道聚城通道 ----
+    last = ""
+    for attempt in range(retries):
+        try:
+            dao.buy(offer.goods, quantity=quantity)
+            offer.owned = True
+            return BuyResult(offer, True, False, "购买成功", quantity)
+        except DaoJuError as e:
+            msg = str(e)
+            last = msg
+            if _is_owned(msg):
+                offer.owned = True
+                return BuyResult(offer, True, True, "已拥有，跳过", quantity)
+            if _is_fatal(msg):
+                return BuyResult(offer, False, False, msg, quantity)
+            if _is_busy(msg) and attempt < retries - 1:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            return BuyResult(offer, False, False, msg, quantity)
+        except Exception as e:
+            last = f"{type(e).__name__}: {e}"
+            if attempt < retries - 1:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            return BuyResult(offer, False, False, last, quantity)
+    return BuyResult(offer, False, False, last or "未知错误", quantity)
+
+
+def buy_many(
+    dao: DaoJu,
+    offers: list,
+    *,
+    dry_run: bool = False,
+    delay: float = 0.7,
+    quantity: int = 1,
+    lcu=None,
+    batch_size: int = 8,
+    on_progress: Optional[Callable[[int, int, BuyResult], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
+    on_reconnect: Optional[Callable[[str], None]] = None,
+) -> list[BuyResult]:
+    """顺序下单，自动按通道分流。
+
+    道聚城通道：有频率限制，用退避重试处理，不需要重启客户端。
+    LCU 通道：连续下单约 7~9 笔后会僵死，所以每 batch_size 笔主动重启 Ux。
+    """
+    results: list[BuyResult] = []
+    total = len(offers)
+    lcu_holder = {"lcu": lcu}
+    lcu_done = 0
+    balance = None
+
+    def note(m):
+        if on_reconnect:
+            on_reconnect(m)
+
+    if not dry_run and lcu is not None:
+        try:
+            w = lcu.wallet()
+            balance = int(w.get("lol_blue_essence") or 0)
+        except Exception:
+            balance = None
+
+    for i, o in enumerate(offers, 1):
+        if should_stop and should_stop():
+            break
+
+        src = getattr(o, "source", "daoju")
+
+        # LCU 通道：到批边界先主动重启，避免撞上僵死
+        if (src == "lcu" and not dry_run and lcu_done
+                and lcu_done % batch_size == 0):
+            note(f"客户端已连买 {lcu_done} 笔，重启界面以防卡死…")
+            try:
+                from .lcu import restart_ux, wait_ux_back
+                if restart_ux() and wait_ux_back(90):
+                    from .lcu import LCU as _L
+                    lcu_holder["lcu"] = _L()
+                    note("已就绪，继续")
+                else:
+                    note("重启未成功，尝试继续")
+            except Exception:
+                pass
+
+        res = buy_one(dao, o, quantity=quantity, dry_run=dry_run,
+                      lcu=lcu_holder.get("lcu"))
+
+        # LCU 断连：等恢复后重试一次
+        if (src == "lcu" and not res.ok
+                and any(k in res.message for k in
+                        ("timed out", "10061", "10054", "无响应", "Connection"))):
+            note("客户端无响应，等待恢复…")
+            try:
+                from .purchase import wait_client_back
+                if wait_client_back(lcu_holder, 40.0):
+                    note("已恢复，重试")
+                    res = buy_one(dao, o, quantity=quantity, lcu=lcu_holder.get("lcu"))
+            except Exception:
+                pass
+
+        if src == "lcu":
+            lcu_done += 1
+
+        results.append(res)
+        if on_progress:
+            on_progress(i, total, res)
+        if not dry_run and i < total:
+            time.sleep(max(0.0, delay))
+    return results

@@ -1,0 +1,1596 @@
+"""
+精粹商店助手 —— Qt 原生主窗口（MIUIX 风格，固定 1280×720）
+
+作者：Github@menghua-ovo
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import traceback
+from typing import Optional
+
+from PySide6.QtCore import (QObject, QRunnable, QSize, Qt, QThread, QThreadPool,
+                            QTimer, Signal, Slot)
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
+                               QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton,
+                               QSizePolicy, QSpinBox, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from core import daoju as daoju_mod
+from core import login as login_mod
+from core import market as market_mod
+from core import loot as loot_mod
+from core import purchase_dao
+from core.daoju import DaoJu, Session
+from core.lcu import ClientNotFound, LCU
+from core.market import (CAT_CHAMPION, CAT_CHROMA, CAT_ICON, CAT_LOOT,
+                         CAT_OTHER, CAT_STATSTONE, CATEGORY_ORDER, Market,
+                         Offer)
+from core.purchase_dao import BuyResult
+
+APP_TITLE = "精粹商店助手"
+AUTHOR = "Github@menghua-ovo"
+FEEDBACK_QQ = "1252529672"
+FOOTER_TEXT = f"BUG反馈请联系QQ：{FEEDBACK_QQ}    本软件免费，请勿用于商业用途"
+
+WIN_W, WIN_H = 1280, 720
+GROUP_MODES = ["按英雄", "按分类", "按皮肤", "按价格"]
+
+C_BG = "#f2f3f5"
+C_CARD = "#ffffff"
+C_LINE = "#ebedf0"
+C_TEXT = "#0d1117"
+C_TEXT2 = "#5b6472"
+C_TEXT3 = "#8d97a5"
+C_BLUE = "#3482ff"
+C_BLUE_SOFT = "#e8f1ff"
+C_ORANGE = "#ff6900"
+C_GREEN = "#12b76a"
+C_RED = "#f04438"
+
+
+def make_swatch(colors, size: int = 26, radius: float = 0.30) -> QPixmap:
+    """炫彩色块：整块纯色（取主要配色），圆角方块。
+
+    不用渐变/双色拼接——小尺寸下拼接会显得像「两粒药丸」。
+    单一颜色铺满，视觉上就是一个干净的色块标记。
+    """
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+
+    cols = [c for c in (colors or ()) if QColor(c).isValid()]
+    base = QColor(cols[0]) if cols else QColor("#c8ced8")
+
+    rect = pm.rect().adjusted(1, 1, -1, -1)
+    r = max(3, int(size * radius))
+    p.setBrush(base)
+    p.setPen(QPen(base.darker(118), 1))
+    p.drawRoundedRect(rect, r, r)
+    p.end()
+    return pm
+
+
+def make_swatch_round(colors, size: int = 26) -> QPixmap:
+    """圆形色块版本（备用）。"""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    cols = [c for c in (colors or ()) if QColor(c).isValid()]
+    base = QColor(cols[0]) if cols else QColor("#c8ced8")
+    rect = pm.rect().adjusted(1, 1, -1, -1)
+    p.setBrush(base)
+    p.setPen(QPen(base.darker(118), 1))
+    p.drawEllipse(rect)
+    p.end()
+    return pm
+
+
+def fmt_int(n) -> str:
+    return "—" if n is None else f"{int(n):,}"
+
+
+def _logfile(msg: str) -> None:
+    """写诊断日志到 %LOCALAPPDATA%\\ChromaShopHelper\\app.log（打包后没有控制台）。"""
+    try:
+        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        d = os.path.join(root, "ChromaShopHelper")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "app.log")
+        try:
+            if os.path.getsize(p) > 512 * 1024:
+                os.replace(p, p + ".1")
+        except Exception:
+            pass
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+
+class LoadWorker(QObject):
+    """后台：连接道聚城 + LCU（只读）+ 构建商品"""
+    progress = Signal(str, int, int)
+    finished = Signal(object, object, object)   # (dao, lcu, market)
+    failed = Signal(str)
+    connect_failed = Signal(str)
+
+    def __init__(self, sess, wait: float = 10.0):
+        super().__init__()
+        self.sess = sess      # 可以是 None（未登录道聚城）
+        self.wait = wait
+
+    @Slot()
+    def run(self):
+        # 1) 道聚城（没登录时为 None，只用 LCU + 内置商品库）
+        dao = None
+        if self.sess is not None:
+            try:
+                dao = DaoJu(self.sess)
+            except Exception:
+                dao = None
+
+        # 2) LCU 只读（失败不影响）
+        lcu = None
+        try:
+            lcu = LCU(wait=self.wait)
+        except Exception:
+            lcu = None
+
+        # 3) 构建市场
+        try:
+            m = market_mod.build(
+                dao, lcu,
+                progress=lambda st, c, t: self.progress.emit(st, c, t))
+            self.finished.emit(dao, lcu, m)
+        except Exception as e:
+            self.failed.emit(f"{e}\n{traceback.format_exc(limit=3)}")
+
+
+class BuyWorker(QObject):
+    progress = Signal(int, int, object)
+    finished = Signal(object)
+    notice = Signal(str)
+
+    def __init__(self, dao, offers, dry_run: bool, delay: float, quantity: int = 1, lcu=None):
+        super().__init__()
+        self.dao, self.offers = dao, offers
+        self.dry_run, self.delay, self.quantity = dry_run, delay, quantity
+        self.lcu = lcu
+        self._stop = False
+
+    @Slot()
+    def run(self):
+        res = purchase_dao.buy_many(
+            self.dao, self.offers, dry_run=self.dry_run,
+            delay=self.delay, quantity=self.quantity, lcu=self.lcu,
+            on_progress=lambda i, t, r: self.progress.emit(i, t, r),
+            on_reconnect=lambda m: self.notice.emit(m),
+            should_stop=lambda: self._stop)
+        self.finished.emit(res)
+
+
+class LoginWorker(QObject):
+    """后台线程里跑浏览器登录，避免阻塞 UI。"""
+    finished = Signal(object)     # Session 或 None
+    notice = Signal(str)
+
+    def run(self):
+        try:
+            sess = login_mod.login_via_browser(
+                timeout=300,
+                on_status=lambda m: self.notice.emit(m))
+            self.finished.emit(sess)
+        except Exception as e:
+            self.notice.emit(f"登录异常：{type(e).__name__}: {e}")
+            self.finished.emit(None)
+
+
+class OpenWorker(QObject):
+    """后台开箱（LCU 战利品 craft）。"""
+    progress = Signal(int, int, object)
+    finished = Signal(object)
+
+    def __init__(self, lcu):
+        super().__init__()
+        self.lcu = lcu
+        self._stop = False
+
+    @Slot()
+    def run(self):
+        res = loot_mod.open_all(
+            self.lcu,
+            on_progress=lambda i, t, r: self.progress.emit(i, t, r),
+            should_stop=lambda: self._stop)
+        self.finished.emit(res)
+
+
+class ConfirmDialog(QDialog):
+    def __init__(self, items, essence: int, dry_run: bool, parent=None,
+                 quantity: int = 1):
+        super().__init__(parent)
+        self.setWindowTitle("确认预演" if dry_run else "确认购买")
+        self.setMinimumSize(580, 460)
+        total = sum(i.price for i in items) * quantity
+        left = essence - total
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+
+        parts = []
+        if dry_run:
+            parts.append("<b>预演模式</b>：不会真的下单，仅展示将购买的内容。")
+        qtxt = f" x <b>{quantity}</b>" if quantity > 1 else ""
+        parts.append(f"共 <b>{len(items)}</b> 项{qtxt}，合计 "
+                     f"<span style='color:{C_ORANGE};font-size:18px;font-weight:700'>"
+                     f"{fmt_int(total)}</span> 蓝色精粹")
+        parts.append(f"当前余额 <b>{fmt_int(essence)}</b> → " +
+                     (f"购买后剩余 <b>{fmt_int(left)}</b>" if left >= 0
+                      else f"<span style='color:{C_RED}'>不足，还差 {fmt_int(-left)}</span>"))
+        info = QLabel("<br>".join(parts))
+        info.setWordWrap(True)
+        lay.addWidget(info)
+
+        if not dry_run:
+            tip = QLabel(
+                f"<span style='color:{C_TEXT3}'>购买走腾讯商城接口，不会卡死客户端。"
+                "部分商品有购买次数限制（如神秘Q版图标限购 1 个）。</span>")
+            tip.setWordWrap(True)
+            lay.addWidget(tip)
+
+        box = QPlainTextEdit()
+        box.setReadOnly(True)
+        lines = []
+        for i in items:
+            q = f" x{quantity}" if quantity > 1 else ""
+            lines.append(f"{fmt_int(i.price):>8}   {i.name}{q}")
+        box.setPlainText("\n".join(lines))
+        lay.addWidget(box, 1)
+
+        bb = QDialogButtonBox()
+        ok = bb.addButton("开始预演" if dry_run else "开始购买",
+                          QDialogButtonBox.AcceptRole)
+        bb.addButton("取消", QDialogButtonBox.RejectRole)
+        if not dry_run and left < 0:
+            ok.setEnabled(False)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+
+class MainWindow(QMainWindow):
+    # 后台线程取到图片字节后，用信号抛回主线程再建 QPixmap
+    # （QPixmap 只能在 GUI 线程创建，否则会静默失败——之前很多图不显示就是这个原因）
+    sig_asset = Signal(str, bytes)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_TITLE}  ·  {AUTHOR}")
+        self.setFixedSize(WIN_W, WIN_H)
+        # 只要 关闭 + 最小化，彻底不要最大化按钮
+        self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
+                            Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint)
+
+        try:
+            ico = os.path.join(
+                getattr(sys, "_MEIPASS",
+                        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                "assets", "app.ico")
+            if os.path.isfile(ico):
+                self.setWindowIcon(QIcon(ico))
+        except Exception:
+            pass
+
+        self.lcu: Optional[LCU] = None
+        self.dao: Optional[DaoJu] = None
+        self.sess: Optional[Session] = None
+        self.catalog: Optional[Market] = None
+        self.item_by_id: dict[int, Offer] = {}
+        self.checked: set[int] = set()
+        self._build_by_id: dict[int, QTreeWidgetItem] = {}
+
+        self.cat_filter: Optional[str] = None
+        self.price_filter: Optional[int] = None
+
+        self._load_thread: Optional[QThread] = None
+        self._load_worker: Optional[LoadWorker] = None
+        self._buy_thread: Optional[QThread] = None
+        self._login_thread: Optional[QThread] = None
+        self._open_thread: Optional[QThread] = None
+        self._open_worker = None
+        self._login_worker = None
+        self._loading = False
+
+        self._pm_cache: dict[str, QPixmap] = {}
+        self._pending_icons: dict[str, set] = {}
+        self._thumb_requested: set[int] = set()
+        self._cur_preview_path = ""
+        self.sig_asset.connect(self._on_asset)
+        self._pool = QThreadPool.globalInstance()
+        self._pool.setMaxThreadCount(6)
+
+        self._cat_buttons: list = []
+        self._price_buttons: list = []
+
+        self._build_ui()
+        self._apply_style()
+        QTimer.singleShot(120, self.reload)
+
+    # ---------------- 界面 ----------------
+    def _card(self):
+        f = QFrame()
+        f.setObjectName("Card")
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(14, 9, 14, 9)
+        lay.setSpacing(10)
+        return f, lay
+
+    def _build_ui(self):
+        central = QWidget()
+        central.setObjectName("Root")
+        root = QVBoxLayout(central)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+
+        # 顶栏
+        top, tl = self._card()
+        self.lbl_account = QLabel("正在连接客户端…")
+        self.lbl_account.setObjectName("Account")
+        tl.addWidget(self.lbl_account)
+        tl.addStretch(1)
+        self.lbl_essence = QLabel("蓝色精粹 —")
+        self.lbl_essence.setObjectName("Essence")
+        tl.addWidget(self.lbl_essence)
+        tl.addSpacing(10)
+        self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh.setToolTip("刷新数据 (F5)")
+        self.btn_refresh.clicked.connect(self.reload)
+        tl.addWidget(self.btn_refresh)
+        self.btn_diag = QPushButton("诊断")
+        self.btn_diag.clicked.connect(self.show_diag)
+        tl.addWidget(self.btn_diag)
+
+        self.btn_open = QPushButton("开箱")
+        self.btn_open.setToolTip(
+            "开启战利品里所有可开的宝箱（神秘Q版图标买完要开箱才能拿到）")
+        self.btn_open.clicked.connect(self.do_open_chests)
+        tl.addWidget(self.btn_open)
+
+        self.btn_login = QPushButton("登录")
+        self.btn_login.setToolTip("登录道聚城（微信/QQ），用于读取商城商品")
+        self.btn_login.clicked.connect(self.do_login)
+        tl.addWidget(self.btn_login)
+        root.addWidget(top)
+
+        # 过滤（两行）
+        bar = QFrame()
+        bar.setObjectName("Card")
+        bv = QVBoxLayout(bar)
+        bv.setContentsMargins(14, 9, 14, 9)
+        bv.setSpacing(8)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(10)
+        self.ed_search = QLineEdit()
+        self.ed_search.setPlaceholderText("搜索英雄 / 皮肤 / 炫彩名…")
+        self.ed_search.setClearButtonEnabled(True)
+        self.ed_search.setFixedWidth(210)
+        self.ed_search.textChanged.connect(self._schedule_rebuild)
+        row1.addWidget(self.ed_search)
+
+        self.seg_frame = QFrame()
+        self.seg_frame.setObjectName("Segment")
+        self.seg_lay = QHBoxLayout(self.seg_frame)
+        self.seg_lay.setContentsMargins(3, 3, 3, 3)
+        self.seg_lay.setSpacing(2)
+        row1.addWidget(self.seg_frame)
+        row1.addStretch(1)
+
+        self.cb_group = QPushButton("按英雄")
+        self.cb_group.clicked.connect(self._show_group_menu)
+        row1.addWidget(self.cb_group)
+
+        self.chk_buyable = QCheckBox("只看可购买")
+        self.chk_buyable.setChecked(True)
+        self.chk_buyable.stateChanged.connect(self._schedule_rebuild)
+        row1.addWidget(self.chk_buyable)
+
+        self.chk_unowned = QCheckBox("只看未拥有")
+        self.chk_unowned.stateChanged.connect(self._schedule_rebuild)
+        row1.addWidget(self.chk_unowned)
+        bv.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        lab = QLabel("价格")
+        lab.setObjectName("Hint")
+        row2.addWidget(lab)
+        self.chips_frame = QFrame()
+        self.chips_frame.setObjectName("Chips")
+        self.chips_lay = QHBoxLayout(self.chips_frame)
+        self.chips_lay.setContentsMargins(0, 0, 0, 0)
+        self.chips_lay.setSpacing(6)
+        row2.addWidget(self.chips_frame)
+        row2.addStretch(1)
+        bv.addLayout(row2)
+        root.addWidget(bar)
+
+        # 主体
+        body = QHBoxLayout()
+        body.setSpacing(10)
+
+        list_card = QFrame()
+        list_card.setObjectName("Card")
+        lc = QVBoxLayout(list_card)
+        lc.setContentsMargins(0, 0, 0, 0)
+        lc.setSpacing(0)
+
+        head = QFrame()
+        head.setObjectName("ListHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(16, 8, 16, 8)
+        self.lbl_summary = QLabel("加载中…")
+        self.lbl_summary.setObjectName("Summary")
+        hl.addWidget(self.lbl_summary)
+        hl.addStretch(1)
+        tip = QLabel("勾选后购买 · 右键分组批量选择")
+        tip.setObjectName("Hint")
+        hl.addWidget(tip)
+        lc.addWidget(head)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["名称", "归属", "价格", "状态"])
+        self.tree.setUniformRowHeights(True)
+        self.tree.setIconSize(QSize(26, 26))       # 色块放大
+        self.tree.setIndentation(16)
+        self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
+        self.tree.itemChanged.connect(self._on_item_changed)
+        self.tree.itemSelectionChanged.connect(self._on_select)
+        self.tree.setObjectName("Tree")
+        h = self.tree.header()
+        h.setSectionResizeMode(0, QHeaderView.Stretch)
+        h.setSectionResizeMode(1, QHeaderView.Fixed)
+        h.setSectionResizeMode(2, QHeaderView.Fixed)
+        h.setSectionResizeMode(3, QHeaderView.Fixed)
+        self.tree.setColumnWidth(1, 210)
+        self.tree.setColumnWidth(2, 84)
+        self.tree.setColumnWidth(3, 72)
+        # 滚动时继续补可见行的缩略图（节流）
+        self.tree.verticalScrollBar().valueChanged.connect(self._schedule_thumbs)
+        lc.addWidget(self.tree, 1)
+        body.addWidget(list_card, 1)
+
+        prev = QFrame()
+        prev.setObjectName("Card")
+        prev.setFixedWidth(300)
+        pv = QVBoxLayout(prev)
+        pv.setContentsMargins(10, 10, 10, 10)
+        pv.setSpacing(8)
+        self.lb_preview = QLabel("选中条目查看预览")
+        self.lb_preview.setAlignment(Qt.AlignCenter)
+        self.lb_preview.setObjectName("Preview")
+        self.lb_preview.setFixedHeight(200)
+        pv.addWidget(self.lb_preview)
+        self.lb_ptitle = QLabel("")
+        self.lb_ptitle.setWordWrap(True)
+        self.lb_ptitle.setObjectName("PTitle")
+        self.lb_ptitle.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        pv.addWidget(self.lb_ptitle, 1)
+        body.addWidget(prev)
+        root.addLayout(body, 1)
+
+        # 底部
+        bottom, blo = self._card()
+        self.lbl_sel = QLabel("已选 0 项 · 合计 0")
+        self.lbl_sel.setObjectName("Sel")
+        blo.addWidget(self.lbl_sel)
+        self.pbar = QProgressBar()
+        self.pbar.setVisible(False)
+        self.pbar.setFixedWidth(160)
+        self.pbar.setFixedHeight(8)
+        blo.addWidget(self.pbar)
+        blo.addStretch(1)
+        for text, mode in (("全选可购买", "buyable"),
+                           ("全选当前筛选", "filtered"),
+                           ("清空", "none")):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, m=mode: self._select_all(m))
+            blo.addWidget(b)
+        qty_lbl = QLabel("数量")
+        qty_lbl.setStyleSheet(f"color:{C_TEXT2};font-size:12.5px;")
+        blo.addWidget(qty_lbl)
+        self.spin_qty = QSpinBox()
+        self.spin_qty.setRange(1, 20)
+        self.spin_qty.setValue(1)
+        self.spin_qty.setFixedWidth(62)
+        self.spin_qty.setToolTip("每个商品买几个（神秘Q版图标等限购商品通常为 1）")
+        self.spin_qty.valueChanged.connect(self._update_sel)
+        blo.addWidget(self.spin_qty)
+
+        self.chk_dry = QCheckBox("预演模式")
+        self.chk_dry.setChecked(True)
+        self.chk_dry.setToolTip("只统计花费，不真正下单")
+        self.chk_dry.stateChanged.connect(self._update_sel)
+        blo.addWidget(self.chk_dry)
+
+        self.btn_buy = QPushButton("预演")
+        self.btn_buy.setObjectName("Primary")
+        self.btn_buy.clicked.connect(self.do_buy)
+        blo.addWidget(self.btn_buy)
+        root.addWidget(bottom)
+
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFixedHeight(60)
+        self.log.setObjectName("Log")
+        root.addWidget(self.log)
+
+        self.setCentralWidget(central)
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        # 右下角常驻：反馈 + 免费声明
+        self.lbl_footer = QLabel(FOOTER_TEXT)
+        self.lbl_footer.setObjectName("Footer")
+        self.lbl_footer.setToolTip(FOOTER_TEXT)
+        sb.addPermanentWidget(self.lbl_footer)
+        sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
+        _logfile("=" * 50)
+        _logfile(f"启动 {APP_TITLE} v1.0  frozen={getattr(sys,'frozen',False)}")
+        self._rebuild_cat_buttons()
+
+    def _apply_style(self):
+        self.setStyleSheet(f"""
+        QWidget#Root, QMainWindow {{ background: {C_BG}; }}
+        QWidget {{ font-family: "MiSans","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei";
+                   font-size: 12px; color: {C_TEXT}; }}
+        QFrame#Card {{ background: {C_CARD}; border: 1px solid {C_LINE}; border-radius: 14px; }}
+        QFrame#ListHead {{ background: transparent; border: none; border-bottom: 1px solid #f2f4f6; }}
+        QLabel#Account {{ font-size: 14px; font-weight: 600; }}
+        QLabel#Essence {{ color: {C_BLUE}; font-weight: 600; }}
+        QLabel#RP {{ color: {C_ORANGE}; font-weight: 600; }}
+        QLabel#Sel {{ font-size: 13px; font-weight: 600; }}
+        QLabel#Summary {{ color: {C_TEXT2}; }}
+        QLabel#Hint {{ color: {C_TEXT3}; font-size: 11.5px; }}
+        QLabel#Footer {{ color: {C_TEXT3}; font-size: 11px; padding-right: 8px; }}
+        QLabel#Preview {{ background: #fafbfc; border-radius: 10px; color: {C_TEXT3}; }}
+        QLabel#PTitle {{ color: {C_TEXT2}; font-size: 12px; }}
+
+        QPushButton {{ padding: 6px 15px; border: 1px solid {C_LINE}; border-radius: 999px;
+                       background: {C_CARD}; color: {C_TEXT2}; }}
+        QPushButton:hover {{ background: {C_BLUE_SOFT}; border-color: #cfe0ff; color: {C_BLUE}; }}
+        QPushButton:disabled {{ color: #b9c0cb; background: #f7f8fa; }}
+        QPushButton#Primary {{ background: {C_BLUE}; color: #fff; border: none;
+                               font-weight: 600; padding: 7px 24px; font-size: 13px; }}
+        QPushButton#Primary:hover {{ background: #2568e8; }}
+        QPushButton#Primary:disabled {{ background: #c8d2e0; }}
+
+        QFrame#Segment {{ background: #e9ebef; border-radius: 999px; }}
+        QFrame#Segment QPushButton {{ border: none; background: transparent; border-radius: 999px;
+                                      padding: 5px 13px; color: {C_TEXT2}; }}
+        QFrame#Segment QPushButton:hover {{ color: {C_TEXT}; background: transparent; }}
+        QFrame#Segment QPushButton:checked {{ background: {C_CARD}; color: {C_TEXT}; font-weight: 600; }}
+
+        QFrame#Chips QPushButton {{ padding: 5px 11px; border-radius: 999px; border: 1px solid {C_LINE};
+                                    background: {C_CARD}; color: {C_TEXT2}; font-size: 11.5px; }}
+        QFrame#Chips QPushButton:checked {{ background: {C_BLUE}; border-color: {C_BLUE};
+                                            color: #fff; font-weight: 600; }}
+
+        QLineEdit {{ padding: 6px 13px; border: 1px solid {C_LINE}; border-radius: 999px;
+                     background: {C_CARD}; }}
+        QLineEdit:focus {{ border-color: #c3d9ff; }}
+
+        QCheckBox {{ spacing: 6px; color: {C_TEXT2}; }}
+        QCheckBox::indicator {{ width: 15px; height: 15px; border-radius: 4px;
+                                border: 1.5px solid #c8ced8; background: #fff; }}
+        QCheckBox::indicator:checked {{ background: {C_BLUE}; border-color: {C_BLUE}; }}
+
+        QTreeWidget#Tree {{ background: {C_CARD}; border: none; outline: none; padding: 2px 6px; }}
+        QTreeWidget#Tree::item {{ height: 34px; border-radius: 7px; }}
+        QTreeWidget#Tree::item:selected {{ background: {C_BLUE_SOFT}; color: {C_TEXT}; }}
+        QTreeWidget#Tree::item:hover {{ background: #fafbfc; }}
+        QHeaderView::section {{ background: {C_CARD}; border: none; border-bottom: 1px solid #f2f4f6;
+                                padding: 6px 8px; color: {C_TEXT3}; font-size: 11.5px; font-weight: 500; }}
+
+        QPlainTextEdit#Log {{ background: #14181f; color: #93a4b8; border-radius: 12px; border: none;
+                              padding: 8px 12px; font-family: Consolas, "Cascadia Mono", monospace;
+                              font-size: 11px; }}
+        QProgressBar {{ border: none; border-radius: 4px; background: {C_LINE}; }}
+        QProgressBar::chunk {{ background: {C_BLUE}; border-radius: 4px; }}
+
+        QScrollBar:vertical {{ width: 9px; background: transparent; margin: 2px; }}
+        QScrollBar::handle:vertical {{ background: #d8dce2; border-radius: 4px; min-height: 28px; }}
+        QScrollBar::handle:vertical:hover {{ background: #c3c9d2; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+
+        QStatusBar {{ background: transparent; color: {C_TEXT3}; border-top: 1px solid {C_LINE}; }}
+        QMenu {{ background: {C_CARD}; border: 1px solid {C_LINE}; border-radius: 10px; padding: 5px; }}
+        QMenu::item {{ padding: 6px 22px 6px 14px; border-radius: 6px; }}
+        QMenu::item:selected {{ background: {C_BLUE_SOFT}; color: {C_BLUE}; }}
+        QDialog, QMessageBox {{ background: {C_CARD}; }}
+        """)
+
+    # ---------------- 分类 / 价格 ----------------
+    def _fixed_btn(self, text: str) -> QPushButton:
+        b = QPushButton(text)
+        b.setCheckable(True)
+        b.setAutoExclusive(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        return b
+
+    def _rebuild_cat_buttons(self):
+        for b, _ in self._cat_buttons:
+            self.seg_lay.removeWidget(b)
+            b.deleteLater()
+        self._cat_buttons.clear()
+
+        total = len(self.catalog.offers) if self.catalog else 0
+        entries = [("全部", None, total)]
+        if self.catalog:
+            for c in CATEGORY_ORDER:
+                n = self.catalog.count_by(c)
+                if n:
+                    entries.append((c, c, n))
+
+        for text, cat, n in entries:
+            b = self._fixed_btn(f"{text} {n}" if n else text)
+            b.setChecked(self.cat_filter == cat)
+            b.clicked.connect(lambda _=False, c=cat: self._set_cat(c))
+            self.seg_lay.addWidget(b)
+            self._cat_buttons.append((b, cat))
+
+    def _set_cat(self, cat):
+        self.cat_filter = cat
+        self.price_filter = None
+        self._rebuild_price_chips()
+        self._rebuild()
+
+    def _rebuild_price_chips(self):
+        for b, _ in self._price_buttons:
+            self.chips_lay.removeWidget(b)
+            b.deleteLater()
+        self._price_buttons.clear()
+        if not self.catalog:
+            return
+
+        # 「全部」页要显示全站所有价格档位；分类页只显示该分类的
+        prices = self.catalog.prices(self.cat_filter)
+        prices = [p for p in prices if p > 0]
+        # 档位太多时折叠：保留低价档 + 高价档，避免一行塞不下
+        MAX_CHIPS = 12
+        if len(prices) > MAX_CHIPS:
+            head = prices[:MAX_CHIPS - 3]
+            tail = prices[-3:]
+            prices = head + tail
+        b0 = self._fixed_btn("全部价格")
+        b0.setChecked(self.price_filter is None)
+        b0.clicked.connect(lambda: self._set_price(None))
+        self.chips_lay.addWidget(b0)
+        self._price_buttons.append((b0, None))
+
+        for p in prices:
+            b = self._fixed_btn(fmt_int(p))
+            b.setChecked(self.price_filter == p)
+            b.clicked.connect(lambda _=False, v=p: self._set_price(v))
+            self.chips_lay.addWidget(b)
+            self._price_buttons.append((b, p))
+
+    def _set_price(self, price):
+        self.price_filter = price
+        for b, v in self._price_buttons:
+            b.setChecked(v == price)
+        self._rebuild()
+
+    def _show_group_menu(self):
+        m = QMenu(self)
+        for mode in GROUP_MODES:
+            m.addAction(mode, lambda x=mode: self._set_group(x))
+        m.exec(self.cb_group.mapToGlobal(self.cb_group.rect().bottomLeft()))
+
+    def _set_group(self, mode: str):
+        self.cb_group.setText(mode)
+        self._rebuild()
+
+    # ---------------- 日志 / 诊断 ----------------
+    def _log(self, msg: str):
+        self.log.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {msg}")
+        _logfile(msg)
+
+    def restart_ux_ui(self):
+        """手动软重启客户端界面进程（LCU 卡死时用）。"""
+        box = QMessageBox(self)
+        box.setWindowTitle("重启客户端界面")
+        box.setIcon(QMessageBox.Question)
+        box.setText("要重启客户端界面吗？")
+        box.setInformativeText(
+            "仅重启 LeagueClientUx 界面进程，客户端会自动把它拉起来。\n\n"
+            "· 不会退出登录\n"
+            "· 不会关闭客户端\n"
+            "· 不会影响对局\n\n"
+            "界面会黑屏约 5~15 秒，属正常现象。")
+        b_ok = box.addButton("重启", QMessageBox.AcceptRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not b_ok:
+            return
+
+        self.btn_restart.setEnabled(False)
+        self._log("⟳ 正在重启客户端界面（不会关闭客户端）…")
+        self.statusBar().showMessage("正在重启客户端界面…")
+        QApplication.processEvents()
+
+        from core.lcu import restart_ux, wait_ux_back
+        if not restart_ux():
+            self._log("✗ 重启失败：没找到 LeagueClientUx 进程，或权限不足")
+            self.btn_restart.setEnabled(True)
+            return
+
+        if wait_ux_back(90):
+            self._log("✓ 客户端界面已恢复，重新读取数据…")
+            self.btn_restart.setEnabled(True)
+            self.reload(force=True)
+        else:
+            self._log("✗ 客户端界面 90 秒内未恢复，请手动重启客户端")
+            self.btn_restart.setEnabled(True)
+            self.statusBar().showMessage("客户端未恢复")
+
+    def show_diag(self):
+        import json as _json
+        try:
+            from core.lcu import diag
+            info = diag()
+        except Exception as e:
+            info = {"error": f"{type(e).__name__}: {e}"}
+        txt = _json.dumps(info, ensure_ascii=False, indent=2)
+        box = QMessageBox(self)
+        box.setWindowTitle("连接诊断")
+        box.setIcon(QMessageBox.Information)
+        box.setText("自动检测结果")
+        box.setInformativeText(
+            "若 ux_processes 为空或 admin 为 false，请点「以管理员身份重启」。\n\n"
+            + txt[:800])
+        box.setDetailedText(txt)
+        box.exec()
+
+    # ---------------- 加载 ----------------
+    def quick_refresh(self):
+        """买完之后的**增量刷新**：只重查拥有状态，不重建商品列表。"""
+        if not self.catalog or not self.lcu:
+            return
+        t0 = time.time()
+        self._log("正在刷新拥有状态…")
+        QApplication.processEvents()
+        try:
+            n = market_mod.refresh_owned(self.catalog, self.lcu)
+        except Exception as e:
+            self._log(f"刷新失败：{e}")
+            return
+
+        # 已拥有的从勾选里去掉
+        gone = {o.item_key for o in self.catalog.offers if o.owned}
+        self.checked -= gone
+
+        self.lbl_essence.setText(f"蓝色精粹 {fmt_int(self.catalog.blue_essence)}")
+        self._rebuild_cat_buttons()
+        self._rebuild()
+        self._log(f"✓ 刷新完成（新增 {n} 项已拥有，用时 {time.time()-t0:.1f}s）")
+
+    def reload(self, force: bool = False):
+        """刷新。已有数据时走增量刷新（快），force=True 才完整重建。"""
+        if self._loading:
+            return
+        # 已有数据 → 只刷拥有状态，秒出
+        if self.catalog is not None and self.lcu is not None and not force:
+            self.quick_refresh()
+            return
+        if not self.sess or not self.sess.ok:
+            self._log("未登录道聚城：客户端商品照常可买，商城独家商品需登录")
+
+        self._loading = True
+        self.btn_refresh.setEnabled(False)
+        self.lbl_account.setText("正在读取商城…")
+        self._log("开始读取商城数据…")
+
+        self._load_thread = QThread(self)
+        self._load_worker = LoadWorker(self.sess, wait=6)
+        self._load_worker.moveToThread(self._load_thread)
+        self._load_thread.started.connect(self._load_worker.run)
+        self._load_worker.progress.connect(self._on_load_progress)
+        self._load_worker.finished.connect(self._on_load_ok)
+        self._load_worker.failed.connect(self._on_load_fail)
+        self._load_worker.connect_failed.connect(self._on_connect_failed)
+        self._load_thread.start()
+
+    @Slot(str)
+    def _on_connect_failed(self, msg: str):
+        self._loading = False
+        self.btn_refresh.setEnabled(True)
+        self._log("✗ " + msg.replace("\n", " "))
+        self.statusBar().showMessage("客户端未连接（不影响购买）")
+
+    @Slot(str, int, int)
+    def _on_load_progress(self, stage, cur, total):
+        self.statusBar().showMessage(f"{stage}  {cur}/{total}" if total else stage)
+
+    @Slot(object, object, object)
+    def _on_load_ok(self, dao, lcu, m):
+        self._loading = False
+        self.btn_refresh.setEnabled(True)
+        self.dao = dao
+        self.lcu = lcu
+        self.catalog = m
+        self.item_by_id = {o.item_key: o for o in m.offers}
+        self.checked.clear()
+
+        name = m.summoner_name or (self.sess.role_name if self.sess else "")
+        lv = f"  ·  Lv.{m.summoner_level}" if m.summoner_level else ""
+        self.lbl_account.setText(f"{name}{lv}" if name else "已登录")
+        self.lbl_essence.setText(f"蓝色精粹 {fmt_int(m.blue_essence)}"
+                                 if m.blue_essence else "蓝粹未知")
+
+        # 默认选中第一个有商品的分类
+        if self.cat_filter is None:
+            for c in CATEGORY_ORDER:
+                if m.count_by(c):
+                    self.cat_filter = c
+                    break
+
+        self._rebuild_cat_buttons()
+        self._rebuild_price_chips()
+        be = len(m.be_items)
+        self._log(f"✓ 共 {be} 个蓝色精粹商品" +
+                  "（" + "、".join(
+                      f"{c} {m.count_by(c)}" for c in CATEGORY_ORDER
+                      if m.count_by(c)) + "）")
+        if m.note:
+            self._log("ℹ " + m.note)
+        self._rebuild()
+
+        if self._load_thread:
+            self._load_thread.quit()
+            self._load_thread.wait(2000)
+            self._load_thread = None
+            self._load_worker = None
+
+    @Slot(str)
+    def _on_load_fail(self, msg):
+        self._loading = False
+        self.btn_refresh.setEnabled(True)
+        self._log(f"✗ 读取失败：{msg.splitlines()[0]}")
+        self.statusBar().showMessage("读取失败")
+        if self._load_thread:
+            self._load_thread.quit()
+            self._load_thread = None
+
+    # ---------------- 连接兜底 ----------------
+    def _ask_admin(self, reason: str):
+        """连不上时给提示。用「非模态」弹窗，主窗口的关闭按钮保持可用。"""
+        box = QMessageBox(self)
+        box.setWindowTitle("连接客户端失败")
+        box.setIcon(QMessageBox.Warning)
+        box.setModal(False)
+        box.setText("没能连接到英雄联盟客户端")
+        box.setInformativeText(
+            reason + "\n\n"
+            "先「重试」；不行就「以管理员身份重启」；\n"
+            "也可以「手动连接」自己填端口和令牌。")
+        b_retry = box.addButton("重试", QMessageBox.AcceptRole)
+        b_admin = box.addButton("以管理员身份重启", QMessageBox.ActionRole)
+        b_manual = box.addButton("手动连接", QMessageBox.ActionRole)
+        box.addButton("关闭", QMessageBox.RejectRole)
+
+        def on_click(btn):
+            if btn is b_retry:
+                box.close()
+                QTimer.singleShot(50, self.reload)
+            elif btn is b_admin:
+                from core.lcu import relaunch_as_admin
+                if relaunch_as_admin():
+                    QApplication.quit()
+                else:
+                    QMessageBox.warning(self, "提权失败",
+                                        "用户取消了 UAC，或系统拒绝提权。")
+            elif btn is b_manual:
+                box.close()
+                self._manual_connect()
+
+        box.buttonClicked.connect(on_click)
+        self._connect_box = box          # 保持引用，避免被回收
+        box.show()
+
+    def _manual_connect(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("手动连接客户端")
+        dlg.setMinimumWidth(480)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+
+        tip = QLabel(
+            "填入客户端本地接口的端口和令牌。\n\n"
+            "获取方法：\n"
+            "① 最省事：用「以管理员身份重启」本程序，自动就能读到；\n"
+            "② 或者：任务管理器 → 详细信息 → 找到 LeagueClientUx.exe →\n"
+            "   右键「打开文件位置」，在该目录的日志里搜索\n"
+            "   --app-port= 与 --remoting-auth-token= 。")
+        tip.setWordWrap(True)
+        tip.setObjectName("PTitle")
+        lay.addWidget(tip)
+
+        ed_port = QLineEdit()
+        ed_port.setPlaceholderText("端口 port，例如 54398")
+        lay.addWidget(ed_port)
+        ed_token = QLineEdit()
+        ed_token.setPlaceholderText("令牌 remoting-auth-token")
+        lay.addWidget(ed_token)
+
+        bb = QDialogButtonBox()
+        bb.addButton("连接", QDialogButtonBox.AcceptRole)
+        bb.addButton("取消", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+
+        if dlg.exec() != QDialog.Accepted:
+            return
+        port = ed_port.text().strip()
+        token = ed_token.text().strip()
+        if not port or not token:
+            QMessageBox.warning(self, "提示", "端口和令牌都要填。")
+            return
+        from core.lcu import set_manual
+        set_manual(port, token)
+        self._log(f"使用手动连接：端口 {port}")
+        self.reload(force=True)
+
+    # ---------------- 过滤 / 建树 ----------------
+    def _schedule_rebuild(self, *a):
+        QTimer.singleShot(30, self._rebuild)
+
+    def _filtered(self):
+        if not self.catalog:
+            return []
+        kw = self.ed_search.text().strip().lower()
+        only_buyable = self.chk_buyable.isChecked()
+        only_unowned = self.chk_unowned.isChecked()
+        out = []
+        for i in self.catalog.offers:
+            if not i.be_buyable:
+                continue                      # 只要蓝色精粹可买的
+            if self.cat_filter and i.category != self.cat_filter:
+                continue
+            if self.price_filter is not None and i.price != self.price_filter:
+                continue
+            if only_buyable and not i.purchasable:
+                continue
+            if only_unowned and i.owned:
+                continue
+            if kw and kw not in f"{i.name} {i.champion_name} {i.skin_name}".lower():
+                continue
+            out.append(i)
+        return out
+
+    def _group_key(self, it: Offer):
+        mode = self.cb_group.text()
+        if mode == "按英雄":
+            return (it.category, it.group_champion)
+        if mode == "按皮肤":
+            return (it.category, it.group_champion, it.skin_name or "（无皮肤）")
+        if mode == "按价格":
+            return (f"{fmt_int(it.price)} 精粹",)
+        return (it.category,)
+
+    def _sort_key(self, key):
+        order = {c: n for n, c in enumerate(CATEGORY_ORDER)}
+        k0 = key[0]
+        if k0 in order:
+            return (0, order[k0], key[1:])
+        try:
+            v = int(str(k0).split()[0].replace(",", ""))
+        except Exception:
+            v = 0
+        return (1, v, key[1:])
+
+    def _rebuild(self):
+        if not self.catalog:
+            return
+        # 1842 项建树，关掉重绘/信号能快好几倍
+        self.tree.setUpdatesEnabled(False)
+        try:
+            self._rebuild_inner()
+        finally:
+            self.tree.setUpdatesEnabled(True)
+
+    def _rebuild_inner(self):
+        cur = set(self.checked)
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        self._build_by_id.clear()
+
+        items = self._filtered()
+        self.lbl_summary.setText(
+            f"当前筛选 {len(items)} 项 / 全部 {len(self.catalog.offers)} 项")
+
+        buckets: dict = {}
+        for it in items:
+            buckets.setdefault(self._group_key(it), []).append(it)
+
+        bold = QFont()
+        bold.setBold(True)
+
+        for key in sorted(buckets, key=lambda k: self._sort_key(k)):
+            group = buckets[key]
+            total_price = sum(i.price for i in group)
+            node = QTreeWidgetItem([" / ".join(str(k) for k in key),
+                                    f"{len(group)} 项", fmt_int(total_price), ""])
+            node.setFont(0, bold)
+            node.setFlags(node.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+            node.setCheckState(0, Qt.Unchecked)
+            node.setForeground(2, QColor(C_ORANGE))
+            self.tree.addTopLevelItem(node)
+
+            for it in sorted(group, key=lambda i: (i.price, i.name)):
+                who = (f"{it.champion_name} · {it.skin_name}"
+                       if it.category == CAT_CHROMA else it.category)
+                price_txt = fmt_int(it.price)
+                leaf = QTreeWidgetItem([it.name, who, price_txt, it.status])
+                leaf.setData(0, Qt.UserRole, it.item_key)
+                leaf.setFlags(leaf.flags() | Qt.ItemIsUserCheckable)
+                leaf.setCheckState(0, Qt.Checked if it.item_key in cur else Qt.Unchecked)
+                leaf.setToolTip(0, it.name)
+                leaf.setToolTip(1, who)
+                if it.owned:
+                    leaf.setForeground(0, QColor("#98a2b3"))
+                    leaf.setForeground(3, QColor("#98a2b3"))
+                elif it.purchasable:
+                    leaf.setForeground(3, QColor(C_GREEN))
+                else:
+                    leaf.setForeground(3, QColor("#b26a00"))
+                if it.colors and it.category == CAT_CHROMA:
+                    leaf.setIcon(0, QIcon(make_swatch(it.colors)))
+                self._build_by_id[it.item_key] = leaf
+                node.addChild(leaf)
+
+        self.tree.blockSignals(False)
+        self.tree.expandAll()
+        self._pending_icons.clear()
+        self._thumb_requested.clear()
+        self._refresh_icons()
+        QTimer.singleShot(60, self._visible_thumbs)
+        self._update_sel()
+
+    def _refresh_icons(self):
+        """英雄用头像作为列表图标（一次性）。"""
+        if not self.catalog or not self.lcu:
+            return
+        for it in self.catalog.offers:
+            if (it.category == CAT_CHAMPION and it.icon_path
+                    and it.item_key in self._build_by_id):
+                self._load_thumb(it, it.icon_path)
+
+    def _load_thumb(self, it: Offer, path: str):
+        if not path:
+            return
+        if path in self._pm_cache:
+            w = self._build_by_id.get(it.item_key)
+            if w:
+                w.setIcon(0, QIcon(self._pm_cache[path]))
+            return
+        if it.item_key in self._thumb_requested:
+            return
+        self._thumb_requested.add(it.item_key)
+        self._pending_icons.setdefault(path, set()).add(it.item_key)
+        self._fetch_asset(path)
+
+    def _schedule_thumbs(self, *a):
+        if getattr(self, "_thumb_timer", None) is None:
+            self._thumb_timer = QTimer(self)
+            self._thumb_timer.setSingleShot(True)
+            self._thumb_timer.setInterval(120)
+            self._thumb_timer.timeout.connect(self._visible_thumbs)
+        self._thumb_timer.start()
+
+    def _visible_thumbs(self):
+        """英雄行补头像即可。
+
+        炫彩行一律用纯色块（make_swatch）——立绘是 272x304 的大图，
+        角色只占中间一小部分，缩到 26px 后基本是一团透明，反而更难看。
+        想看细节就点行，右侧大预览会显示炫彩立绘。
+        """
+        return
+
+    def _fetch_asset(self, key: str):
+        """后台线程只负责取字节，QPixmap 由主线程创建。"""
+        if not key or not self.lcu:
+            return
+        lcu = self.lcu
+        outer = self
+
+        class R(QRunnable):
+            def run(self):
+                try:
+                    data = lcu.asset(key)
+                except Exception:
+                    return
+                try:
+                    outer.sig_asset.emit(key, data)   # 夸线程 → 排队到主线程
+                except RuntimeError:
+                    pass
+
+        self._pool.start(R())
+
+    def _load_icon_async(self, it: Offer):
+        self._load_thumb(it, it.icon_path)
+
+    @Slot(str, bytes)
+    def _on_asset(self, key: str, data: bytes):
+        pm = QPixmap()
+        if not pm.loadFromData(data):
+            return
+        self._pm_cache[key] = pm
+
+        # 用于列表小图标
+        ids = self._pending_icons.pop(key, None)
+        if ids:
+            small = pm.scaled(26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self._pm_cache[key + "#18"] = small
+            for iid in ids:
+                w = self._build_by_id.get(iid)
+                if w:
+                    w.setIcon(0, QIcon(small))
+
+        # 用于右侧预览
+        if key == self._cur_preview_path:
+            self._show_preview_pixmap(pm)
+
+    def _show_preview_pixmap(self, pm: QPixmap):
+        box_w, box_h = self.lb_preview.width(), self.lb_preview.height()
+        scaled = pm.scaled(max(1, box_w - 8), max(1, box_h - 8),
+                           Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.lb_preview.setPixmap(scaled)
+
+    # ---------------- 勾选 ----------------
+    def _on_item_changed(self, item, col):
+        if col != 0:
+            return
+        iid = item.data(0, Qt.UserRole)
+        if iid is None:
+            return
+        if item.checkState(0) == Qt.Checked:
+            self.checked.add(int(iid))
+        else:
+            self.checked.discard(int(iid))
+        self._update_sel()
+
+    def _update_sel(self):
+        items = [self.item_by_id[i] for i in self.checked if i in self.item_by_id]
+        total = sum(i.price for i in items)
+        ess = self.catalog.blue_essence if self.catalog else 0
+        txt = f"已选 {len(items)} 项 · 合计 {fmt_int(total)} 蓝色精粹"
+        if items and ess:
+            left = ess - total
+            txt += (f"（余额 {fmt_int(ess)}，" +
+                    (f"剩余 {fmt_int(left)}" if left >= 0
+                     else f"<span style='color:{C_RED}'>缺 {fmt_int(-left)}</span>") + "）")
+        self.lbl_sel.setText(txt)
+        self.btn_buy.setEnabled(bool(items) and not self._loading)
+        self.btn_buy.setText("购买" if not self.chk_dry.isChecked() else "预演")
+
+    def _select_all(self, mode: str):
+        if not self.catalog:
+            return
+        if mode == "none":
+            self.checked.clear()
+        elif mode == "buyable":
+            self.checked = {i.item_key for i in self.catalog.offers if i.purchasable}
+        elif mode == "filtered":
+            self.checked = {i.item_key for i in self._filtered() if i.purchasable}
+        self.tree.blockSignals(True)
+        for iid, w in self._build_by_id.items():
+            w.setCheckState(0, Qt.Checked if iid in self.checked else Qt.Unchecked)
+        self.tree.blockSignals(False)
+        self._update_sel()
+
+    # ---------------- 右键 ----------------
+    def _tree_menu(self, pos):
+        if not self.catalog:
+            return
+        node = self.tree.itemAt(pos)
+        m = QMenu(self)
+        m.addAction("全选可购买", lambda: self._select_all("buyable"))
+        m.addAction("全选当前筛选", lambda: self._select_all("filtered"))
+        m.addAction("清空选择", lambda: self._select_all("none"))
+        m.addSeparator()
+        if node is not None:
+            parent = node.parent() or node
+
+            def pick():
+                ids = [int(parent.child(k).data(0, Qt.UserRole))
+                       for k in range(parent.childCount())
+                       if parent.child(k).data(0, Qt.UserRole) is not None]
+                self.checked |= set(ids)
+                self.tree.blockSignals(True)
+                for iid in ids:
+                    w = self._build_by_id.get(iid)
+                    if w:
+                        w.setCheckState(0, Qt.Checked)
+                self.tree.blockSignals(False)
+                self._update_sel()
+
+            def invert():
+                for k in range(parent.childCount()):
+                    ch = parent.child(k)
+                    if ch.data(0, Qt.UserRole) is None:
+                        continue
+                    ch.setCheckState(0, Qt.Unchecked if ch.checkState(0) == Qt.Checked
+                                     else Qt.Checked)
+
+            m.addAction("勾选整个分组", pick)
+            m.addAction("反选整个分组", invert)
+            m.addSeparator()
+            m.addAction("展开全部", self.tree.expandAll)
+            m.addAction("收起全部", self.tree.collapseAll)
+        m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    # ---------------- 预览 ----------------
+    def _on_select(self):
+        nodes = self.tree.selectedItems()
+        if not nodes:
+            return
+        node = nodes[0]
+        iid = node.data(0, Qt.UserRole)
+        if iid is None:
+            self.lb_ptitle.setText(f"<b>{node.text(0)}</b><br>{node.text(1)}")
+            return
+        it = self.item_by_id.get(int(iid))
+        if not it:
+            return
+
+        rows = [f"<b style='font-size:13px'>{it.name}</b>"]
+        rows.append(f"价格：<b style='color:{C_ORANGE}'>{fmt_int(it.price)}</b> 蓝色精粹")
+        if it.champion_name:
+            rows.append(f"英雄：{it.champion_name}")
+        if it.skin_name:
+            rows.append(f"皮肤：{it.skin_name}")
+        rows.append(f"分类：{it.category}")
+        rows.append(f"状态：{it.status}")
+        if it.colors:
+            rows.append("配色：" + "".join(
+                f"<span style='color:{c}'>&#9632;</span>" for c in it.colors))
+        self.lb_ptitle.setText("<br>".join(rows))
+
+        path = it.preview_path or it.splash_path
+        if path:
+            self._show_preview(path, it.colors)
+        elif it.colors:
+            self._cur_preview_path = ""
+            self.lb_preview.setPixmap(make_swatch(it.colors, 150))
+        else:
+            self._cur_preview_path = ""
+            self.lb_preview.setText("暂无预览")
+
+    def _show_preview(self, path: str, colors=()):
+        self._cur_preview_path = path
+        cached = self._pm_cache.get(path)
+        if cached:
+            self._show_preview_pixmap(cached)
+            return
+        if colors:
+            self.lb_preview.setPixmap(make_swatch(colors, 150))
+        self.lb_preview.setText("加载中…")
+        self._fetch_asset(path)
+
+    # ---------------- 购买 ----------------
+    def do_buy(self):
+        if not self.catalog:
+            QMessageBox.information(self, "提示", "数据还没加载完，稍等一下。")
+            return
+        if self._loading:
+            QMessageBox.information(self, "提示", "正在读取数据，稍等一下。")
+            return
+        offers = [self.item_by_id[i] for i in self.checked if i in self.item_by_id]
+        if not offers:
+            QMessageBox.information(
+                self, "还没选商品",
+                "请先在列表里勾选要买的商品。\n\n"
+                "也可以点「全选可购买」或「全选当前筛选」。")
+            return
+        offers.sort(key=lambda o: o.price)
+
+        # 道聚城独家商品需要登录才能下单
+        need_login = [o for o in offers if getattr(o, "source", "") == "daoju"]
+        if need_login and (not self.dao or not self.sess or not self.sess.ok):
+            box = QMessageBox(self)
+            box.setWindowTitle("需要登录")
+            box.setIcon(QMessageBox.Information)
+            box.setText(f"选中的商品里有 {len(need_login)} 个需要登录道聚城才能购买")
+            box.setInformativeText(
+                "（神秘Q版图标、图标、守卫、头衔等是商城独家商品）\n\n"
+                "要先登录，还是只买客户端商品？")
+            b_login = box.addButton("去登录", QMessageBox.AcceptRole)
+            b_drop = box.addButton("只买客户端商品", QMessageBox.ActionRole)
+            box.addButton("取消", QMessageBox.RejectRole)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is b_login:
+                self.do_login()
+                return
+            if clicked is b_drop:
+                offers = [o for o in offers if getattr(o, "source", "") != "daoju"]
+                if not offers:
+                    return
+            else:
+                return
+
+        dry = self.chk_dry.isChecked()
+        qty = self.spin_qty.value()
+
+        if ConfirmDialog(offers, self.catalog.blue_essence, dry, self,
+                         quantity=qty).exec() != QDialog.Accepted:
+            return
+
+        total_cost = sum(o.price for o in offers) * qty
+        self.pbar.setVisible(True)
+        self.pbar.setMaximum(len(offers))
+        self.pbar.setValue(0)
+        self.btn_buy.setEnabled(False)
+        self._log(("预演" if dry else "开始购买") +
+                  f"：{len(offers)} 项 x {qty} = 合计 {fmt_int(total_cost)} 蓝色精粹")
+
+        self._buy_thread = QThread(self)
+        self._buy_worker = BuyWorker(self.dao, offers, dry, 0.8, qty, self.lcu)
+        self._buy_worker.moveToThread(self._buy_thread)
+        self._buy_thread.started.connect(self._buy_worker.run)
+        self._buy_worker.progress.connect(self._on_buy_progress)
+        self._buy_worker.notice.connect(lambda m: self._log("⚠ " + m))
+        self._buy_worker.finished.connect(self._on_buy_done)
+        self._buy_thread.start()
+
+    @Slot(int, int, object)
+    def _on_buy_progress(self, idx, total, res: BuyResult):
+        self.pbar.setValue(idx)
+        self._log(f"{'OK' if res.ok else 'X'} [{idx}/{total}] {res.offer.name} — {res.message}")
+
+    @Slot(object)
+    def _on_buy_done(self, results):
+        ok = sum(1 for r in results if r.ok and not r.skipped)
+        skip = sum(1 for r in results if r.skipped)
+        fail = sum(1 for r in results if not r.ok)
+        self._log(f"完成：成功 {ok}，跳过 {skip}，失败 {fail}")
+
+        # 买了盲盒（神秘Q版图标/宝箱类）→ 提示去开箱
+        bought_chest = False
+        for r in results:
+            if r.ok and not r.skipped and r.offer is not None:
+                cat = getattr(r.offer, "category", "")
+                if cat == CAT_LOOT or "神秘Q版" in getattr(r.offer, "name", ""):
+                    bought_chest = True
+                    break
+        if bought_chest:
+            self._log("提示：盲盒已买好，记得点「开箱」才能拿到图标！")
+            box = QMessageBox(self)
+            box.setWindowTitle("买好了，还要开箱")
+            box.setIcon(QMessageBox.Information)
+            box.setText("盲盒购买成功")
+            box.setInformativeText(
+                "神秘Q版图标买到后是「宝箱」，要开启才会随机变成图标。\n\n"
+                "现在就去开箱吗？")
+            b_now = box.addButton("立即开箱", QMessageBox.AcceptRole)
+            box.addButton("稍后", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_now:
+                self.do_open_chests()
+        self.pbar.setVisible(False)
+        self.btn_buy.setEnabled(True)
+        if self._buy_thread:
+            self._buy_thread.quit()
+            self._buy_thread.wait(2000)
+            self._buy_thread = None
+        if ok and not self.chk_dry.isChecked():
+            self.quick_refresh()
+            QMessageBox.information(self, "完成", f"成功购买 {ok} 项。\n已刷新拥有状态。")
+        else:
+            self._rebuild()
+
+    # ---------------- 杂项 ----------------
+    def showEvent(self, e):
+        super().showEvent(e)
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            dwm = ctypes.windll.dwmapi
+            zero = ctypes.c_int(0)
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(zero), 4)
+            col = ctypes.c_int(0x00F5F3F2)
+            dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col), 4)
+            col2 = ctypes.c_int(0x00101010)
+            dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(col2), 4)
+        except Exception:
+            pass
+
+    # ---------------- 开箱 ----------------
+    def do_open_chests(self):
+        """一键开启战利品里所有宝箱。"""
+        if not self.lcu:
+            QMessageBox.information(self, "提示", "需要先连接游戏客户端才能开箱。")
+            return
+        if getattr(self, "_open_thread", None) is not None:
+            return
+
+        try:
+            chests = loot_mod.list_chests(self.lcu)
+        except Exception as e:
+            self._log(f"✗ 读取战利品失败：{e}")
+            return
+
+        if not chests:
+            QMessageBox.information(
+                self, "没有可开启的宝箱",
+                "战利品里没有可开启的宝箱。\n\n"
+                "神秘Q版图标买完后会进入战利品，需要在这里开启才能拿到图标。")
+            return
+
+        total_items = sum(c.count for c in chests)
+        box = QMessageBox(self)
+        box.setWindowTitle("确认开箱")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"找到 {len(chests)} 种宝箱，共 {total_items} 个")
+        box.setInformativeText(
+            "\n".join(f"{c.name}  x{c.count}" for c in chests[:8]) +
+            ("\n…" if len(chests) > 8 else "") +
+            "\n\n全部开启后会随机得到图标/皮肤等奖励。")
+        b_ok = box.addButton("全部开启", QMessageBox.AcceptRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not b_ok:
+            return
+
+        self.btn_open.setEnabled(False)
+        self.pbar.setVisible(True)
+        self.pbar.setMaximum(len(chests))
+        self.pbar.setValue(0)
+        self._log(f"开始开箱：{len(chests)} 种，共 {total_items} 个")
+
+        self._open_thread = QThread(self)
+        self._open_worker = OpenWorker(self.lcu)
+        self._open_worker.moveToThread(self._open_thread)
+        self._open_thread.started.connect(self._open_worker.run)
+        self._open_worker.progress.connect(self._on_open_progress)
+        self._open_worker.finished.connect(self._on_open_done)
+        self._open_thread.start()
+
+    @Slot(int, int, object)
+    def _on_open_progress(self, idx, total, res):
+        self.pbar.setValue(idx)
+        flag = "OK" if res.ok else "X"
+        name = res.chest.name if res.chest else ""
+        self._log(f"{flag} [{idx}/{total}] {name} — {res.message}")
+
+    @Slot(object)
+    def _on_open_done(self, results):
+        if self._open_thread:
+            self._open_thread.quit()
+            self._open_thread.wait(1500)
+            self._open_thread = None
+            self._open_worker = None
+        self.btn_open.setEnabled(True)
+        self.pbar.setVisible(False)
+        ok = sum(1 for r in results if r.ok)
+        got = sum(len(r.got) for r in results)
+        self._log(f"开箱完成：{ok} 个成功，共开出 {got} 个奖励")
+        try:
+            self.quick_refresh()
+        except Exception:
+            pass
+
+    # ---------------- 登录 ----------------
+    def do_login(self):
+        """打开浏览器登录道聚城（后台线程，绝不阻塞 UI）。"""
+        if getattr(self, "_login_thread", None) is not None:
+            return
+        self.btn_login.setEnabled(False)
+        self._log("正在打开内置登录窗口…（在里面登录即可，会自动读取）")
+        self.statusBar().showMessage("等待登录（在浏览器里完成后会自动继续）…")
+
+        self._login_thread = QThread(self)
+        self._login_worker = LoginWorker()
+        self._login_worker.moveToThread(self._login_thread)
+        self._login_thread.started.connect(self._login_worker.run)
+        self._login_worker.notice.connect(lambda m: self.statusBar().showMessage(m))
+        self._login_worker.finished.connect(self._on_login_done)
+        self._login_thread.start()
+
+    @Slot(object)
+    def _on_login_done(self, sess):
+        if self._login_thread:
+            self._login_thread.quit()
+            self._login_thread.wait(1500)
+            self._login_thread = None
+            self._login_worker = None
+        self.btn_login.setEnabled(True)
+
+        if not sess:
+            self._log("✗ 登录超时或取消")
+            self.statusBar().showMessage("未登录")
+            self.lbl_account.setText("未登录")
+            return
+
+        self.sess = sess
+        try:
+            login_mod.save_session(sess, login_mod.default_session_path())
+        except Exception:
+            pass
+
+        who = sess.role_name or (sess.uin[:12] if sess.uin else "已登录")
+        area = f"（{sess.server_name}）" if sess.server_name else ""
+        warn = "" if sess.role_id else "  [未取到角色，炫彩/英雄可能买不了]"
+        self._log(f"✓ 登录成功：{who}{area}{warn}")
+        self.reload(force=True)
+
+    def _need_login(self):
+        self.lbl_account.setText("未登录")
+        self.statusBar().showMessage("请先登录")
+        self._log("需要先登录道聚城才能读取商品")
+        self.do_login()
+
+    def _auto_start(self):
+        """启动时：读本地会话，有效就直接加载，否则弹登录。"""
+        self._log("检查本地登录状态…")
+        path = login_mod.default_session_path()
+        sess = login_mod.load_session(path)
+        if sess and sess.ok:
+            self.sess = sess
+            self._log(f"使用上次登录：{sess.role_name or sess.uin[:12]}")
+        else:
+            self.sess = None
+            self._log("未登录道聚城：先加载客户端商品")
+        self.reload(force=True)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_F5:
+            self.reload()
+        elif e.key() == Qt.Key_F and e.modifiers() & Qt.ControlModifier:
+            self.ed_search.setFocus()
+            self.ed_search.selectAll()
+        else:
+            super().keyPressEvent(e)
+
+
+def _show_about(parent):
+    """启动时的作者/反馈声明弹窗。非模态，避免挡住主窗口。"""
+    box = QMessageBox(parent)
+    box.setWindowTitle("提示")
+    box.setIcon(QMessageBox.Warning)
+    box.setText(
+        f"本工具作者：{AUTHOR}\n"
+        f"BUG反馈请联系QQ：{FEEDBACK_QQ}\n"
+        "本软件免费，请勿用于商业用途")
+    box.setStandardButtons(QMessageBox.Ok)
+    btn = box.button(QMessageBox.Ok)
+    if btn is not None:
+        btn.setText("确定")
+    box.setModal(False)
+    parent._about_box = box          # 保住引用，防止被回收
+    box.show()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_TITLE)
+    w = MainWindow()
+    w.show()
+    _show_about(w)
+    QTimer.singleShot(300, w._auto_start)
+    sys.exit(app.exec())
