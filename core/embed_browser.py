@@ -109,6 +109,8 @@ class EmbeddedBrowser(QWidget):
         self._timer.timeout.connect(self._tick)
         self._url = ""
         self._profile = ""
+        self._candidates: list[str] = []
+        self._cand_idx = 0
 
     @staticmethod
     def _kill_profile_procs(profile_dir: str) -> int:
@@ -152,16 +154,20 @@ class EmbeddedBrowser(QWidget):
 
         exes = find_browser_exe()
         if not exes:
-            self.status.emit("没找到 Edge/Chrome，无法打开内置浏览器")
+            self.status.emit("没找到任何 Chromium 浏览器")
             self.ready.emit(False)
             return False
 
+        # 记下所有候选，第一个失败时自动换下一个
+        self._candidates = list(exes)
+        self._cand_idx = 0
         exe = exes[0]
         root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         prof = os.path.join(root, "ChromaShopHelper", profile_name)
         os.makedirs(prof, exist_ok=True)
         self._profile = prof
         self._url = url
+        self._win_size = window_size
 
         # 先清掉占用同一 profile 的旧进程，否则新进程会立即退出
         n = self._kill_profile_procs(prof)
@@ -188,12 +194,64 @@ class EmbeddedBrowser(QWidget):
                 args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:
             self.status.emit(f"启动失败：{e}")
+            # 自动换下一个候选浏览器
+            if self._try_next_candidate("启动失败"):
+                self._tries = 0
+                self._timer.start(350)
+                return True
             self.ready.emit(False)
             return False
 
         self._tries = 0
         self._timer.start(350)
         return True
+
+    def _try_next_candidate(self, why: str) -> bool:
+        """换下一个候选浏览器重启。True 表示已切换可继续等待。"""
+        cur = ""
+        if self._cand_idx < len(self._candidates):
+            cur = os.path.basename(self._candidates[self._cand_idx])
+        self._cand_idx += 1
+        if self._cand_idx >= len(self._candidates):
+            self.status.emit(f"{cur} {why}，没有其他浏览器可试了")
+            return False
+        try:
+            if self.proc is not None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=3)
+                except Exception:
+                    self.proc.kill()
+        except Exception:
+            pass
+        self.proc = None
+        self.hwnd = None
+        import time as _t
+        _t.sleep(0.8)
+        nxt = self._candidates[self._cand_idx]
+        self.status.emit(f"{cur} {why}，改用 {os.path.basename(nxt)}")
+        self._kill_profile_procs(self._profile)
+        try:
+            self.proc = subprocess.Popen(
+                self._build_args(nxt),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            self.status.emit(f"启动 {os.path.basename(nxt)} 失败：{e}")
+            return self._try_next_candidate("启动异常")
+        self._tries = 0
+        return True
+
+    def _build_args(self, exe: str) -> list:
+        return [
+            exe,
+            f"--app={self._url}",
+            f"--remote-debugging-port={self.port}",
+            f"--user-data-dir={self._profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=msEdgeSidebarV2",
+            f"--window-size={self._win_size[0]},{self._win_size[1]}",
+        ]
 
     def _free_port(self, start: int = 9222, end: int = 9420) -> int:
         import socket
@@ -216,9 +274,11 @@ class EmbeddedBrowser(QWidget):
             return
 
         self._tries += 1
-        if self._tries > 60:      # 约 21 秒
+        if self._tries > 40:      # 约 14 秒没结果 → 换下一个候选
+            if self._try_next_candidate("启动超时"):
+                return
             self._timer.stop()
-            self.status.emit("未能嵌入浏览器窗口（已放弃）")
+            self.status.emit("所有浏览器都未能嵌入")
             self.ready.emit(False)
             return
 
@@ -227,11 +287,12 @@ class EmbeddedBrowser(QWidget):
         if not hwnds and self._tries > 8:
             hwnds = find_windows_by_pid(self.proc.pid, require_title=False)
         if not hwnds:
-            # 进程可能已经退出（说明又被旧实例接管了）
+            # 进程退出（被已有实例接管 / 启动失败）→ 换下一个候选
             if self.proc.poll() is not None:
+                if self._try_next_candidate("进程退出"):
+                    return
                 self._timer.stop()
-                self.status.emit(
-                    "浏览器启动后被已有实例接管，请重试")
+                self.status.emit("浏览器启动失败")
                 self.ready.emit(False)
             return
         h = hwnds[0]
