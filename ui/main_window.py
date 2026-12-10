@@ -41,6 +41,28 @@ FEEDBACK_QQ = "1252529672"
 FOOTER_TEXT = f"BUG反馈请联系QQ：{FEEDBACK_QQ}    本软件免费，请勿用于商业用途"
 
 WIN_W, WIN_H = 1280, 720
+
+
+def _write_crash(where: str, exc: BaseException) -> None:
+    """把工作线程里的异常写进 crash.log（同时 stdout 打一份）。"""
+    import os
+    import traceback
+    try:
+        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        d = os.path.join(root, "ChromaShopHelper")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "crash.log"), "a", encoding="utf-8") as f:
+            f.write("\n" + "=" * 60 + "\n")
+            f.write(f"[{where}] {type(exc).__name__}: {exc}\n")
+            traceback.print_exception(type(exc), exc,
+                                      exc.__traceback__, file=f)
+    except Exception:
+        pass
+    try:
+        traceback.print_exception(type(exc), exc, exc.__traceback__)
+    except Exception:
+        pass
+
 GROUP_MODES = ["按英雄", "按分类", "按皮肤", "按价格"]
 
 C_BG = "#f2f3f5"
@@ -170,13 +192,31 @@ class BuyWorker(QObject):
 
     @Slot()
     def run(self):
-        res = purchase_dao.buy_many(
-            self.dao, self.offers, dry_run=self.dry_run,
-            delay=self.delay, quantity=self.quantity, lcu=self.lcu,
-            on_progress=lambda i, t, r: self.progress.emit(i, t, r),
-            on_reconnect=lambda m: self.notice.emit(m),
-            should_stop=lambda: self._stop)
-        self.finished.emit(res)
+        # 注意：Qt 槽函数里抛未捕获异常会让 C++ 层 std::terminate，
+        # 直接导致整个进程退出（用户看到的就是"软件直接挂掉"）。
+        # 所以这里必须兜住所有异常。
+        try:
+            res = purchase_dao.buy_many(
+                self.dao, self.offers, dry_run=self.dry_run,
+                delay=self.delay, quantity=self.quantity, lcu=self.lcu,
+                on_progress=lambda i, t, r: self.progress.emit(i, t, r),
+                on_reconnect=lambda m: self.notice.emit(m),
+                should_stop=lambda: self._stop)
+        except BaseException as e:
+            import traceback
+            try:
+                self.notice.emit(f"购买线程异常：{type(e).__name__}: {e}")
+            except Exception:
+                pass
+            try:
+                _write_crash("BuyWorker.run", e)
+            except Exception:
+                pass
+            res = []
+        try:
+            self.finished.emit(res)
+        except Exception:
+            pass
 
 
 class OpenWorker(QObject):
@@ -191,11 +231,21 @@ class OpenWorker(QObject):
 
     @Slot()
     def run(self):
-        res = loot_mod.open_all(
-            self.lcu,
-            on_progress=lambda i, t, r: self.progress.emit(i, t, r),
-            should_stop=lambda: self._stop)
-        self.finished.emit(res)
+        try:
+            res = loot_mod.open_all(
+                self.lcu,
+                on_progress=lambda i, t, r: self.progress.emit(i, t, r),
+                should_stop=lambda: self._stop)
+        except BaseException as e:
+            try:
+                _write_crash("OpenWorker.run", e)
+            except Exception:
+                pass
+            res = []
+        try:
+            self.finished.emit(res)
+        except Exception:
+            pass
 
 
 class ConfirmDialog(QDialog):
@@ -522,7 +572,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v1.0  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.5.1  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -705,7 +755,6 @@ class MainWindow(QMainWindow):
         self.btn_restart.setEnabled(False)
         self._log("⟳ 正在重启客户端界面（不会关闭客户端）…")
         self.statusBar().showMessage("正在重启客户端界面…")
-        QApplication.processEvents()
 
         from core.lcu import restart_ux, wait_ux_back
         if not restart_ux():
@@ -747,11 +796,11 @@ class MainWindow(QMainWindow):
             return
         t0 = time.time()
         self._log("正在刷新拥有状态…")
-        QApplication.processEvents()
         try:
             n = market_mod.refresh_owned(self.catalog, self.lcu)
         except Exception as e:
             self._log(f"刷新失败：{e}")
+            _write_crash("quick_refresh", e)
             return
 
         # 已拥有的从勾选里去掉
@@ -1463,7 +1512,8 @@ class MainWindow(QMainWindow):
             self._buy_thread.wait(2000)
             self._buy_thread = None
         if ok:
-            self.quick_refresh()
+            # 延迟到事件循环下一轮再刷新，避免在槽函数里重入
+            QTimer.singleShot(0, self.quick_refresh)
             QMessageBox.information(self, "完成", f"成功购买 {ok} 项。\n已刷新拥有状态。")
         else:
             self._rebuild()
