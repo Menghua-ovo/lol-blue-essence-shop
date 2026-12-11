@@ -683,7 +683,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.8.2  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.8.3  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -1034,6 +1034,7 @@ class MainWindow(QMainWindow):
             w.stop()
             self._refresh_watch = None
         self._graveyard: list = []
+        self._bought_ids: set = set()   # 本次会话已买到
         if self._refresh_thread:
             self._refresh_thread.quit()
             self._refresh_thread.wait(1500)
@@ -1108,6 +1109,23 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{stage}  {cur}/{total}" if total else stage)
 
     @Slot(object, object, object)
+    def _apply_bought_ids(self):
+        """把本次会话已买到的商品标记为已拥有（客户端可能还没同步）。"""
+        if not self.catalog or not getattr(self, "_bought_ids", None):
+            return
+        n = 0
+        for o in self.catalog.offers:
+            try:
+                iid = str(getattr(o, "item_id", "") or "")
+            except Exception:
+                continue
+            if iid and iid in self._bought_ids and not o.owned:
+                o.owned = True
+                n += 1
+        if n:
+            self._log(f"（本次已买到 {len(self._bought_ids)} 项，"
+                      f"其中 {n} 项已标为已拥有）")
+
     def _on_load_ok(self, dao, lcu, m):
         self._loading = False
         self.btn_refresh.setEnabled(True)
@@ -1116,6 +1134,8 @@ class MainWindow(QMainWindow):
         self.catalog = m
         self.item_by_id = {o.item_key: o for o in m.offers}
         self.checked.clear()
+        # 本次会话已买到的，直接标成已拥有（客户端可能还没同步）
+        self._apply_bought_ids()
 
         name = m.summoner_name or (self.sess.role_name if self.sess else "")
         lv = f"  ·  Lv.{m.summoner_level}" if m.summoner_level else ""
@@ -1893,6 +1913,13 @@ class MainWindow(QMainWindow):
         for r in results:
             if (r.ok or r.skipped) and r.offer is not None:
                 bought_keys.add(getattr(r.offer, "item_key", None))
+                # 记住 item_id，防止刷新后又被当成未拥有
+                try:
+                    iid = str(getattr(r.offer, "item_id", "") or "")
+                    if iid:
+                        self._bought_ids.add(iid)
+                except Exception:
+                    pass
         if bought_keys:
             for k in list(self.cart.keys()):
                 if k in bought_keys:

@@ -193,6 +193,18 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
     return BuyResult(offer, False, False, last or "未知错误", quantity)
 
 
+def _safe_wallet(lcu, timeout: float = 6.0):
+    """安全读精粹余额（客户端死了就返回 None）。"""
+    if lcu is None:
+        return None
+    try:
+        w = lcu.wallet(timeout=timeout)
+        v = w.get("lol_blue_essence")
+        return int(v) if v is not None else None
+    except Exception:
+        return None
+
+
 def _restart_client(lcu_holder: dict, note, reason: str = "") -> bool:
     """重启客户端界面，等它就绪。返回是否成功。"""
     try:
@@ -286,14 +298,34 @@ def buy_many(
         res = buy_one(dao, o, quantity=q, dry_run=dry_run,
                       lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
 
-        # 余额不足熔断：连续 3 次就认定道聚城这条通道废了
+        # 余额不足：先判断是「真的没钱」还是「道聚城误报」
         if getattr(res, "balance_short", False):
             short_streak += 1
-            if short_streak >= 3 and not dao_dead:
+            price = int(getattr(o, "price", 0) or 0)
+            bal = _safe_wallet(lcu_holder.get("lcu"), timeout=6.0)
+            if bal is not None and price and bal < price:
+                # 真没钱了 → 整批立刻停止，别再一条条白等
+                left = total - i
+                note(f"精粹不足：余额 {bal}，需要 {price}。"
+                     f"本批剩余 {left} 项不再尝试（已买到的不会丢）")
+                results.append(res)          # 当前这笔也记下来
+                if on_progress:
+                    on_progress(i, total, res)
+                for rest in offers[i:]:
+                    results.append(BuyResult(
+                        rest, False, True,
+                        f"精粹不足（余额 {bal}），未购买", 1))
+                if on_progress:
+                    on_progress(total, total, results[-1])
+                return results
+            if short_streak >= 2 and not dao_dead:
                 dao_dead = True
-                note("道聚城连续报余额不足（多半是没绑定角色），"
-                     "本批改为只用客户端购买；建议点「绑定角色」"
-                     "绑一次，道聚城通道会快很多")
+                if bal is not None and price and bal >= price:
+                    note(f"道聚城报余额不足，但客户端余额 {bal} 足够 —— "
+                         f"多半是道聚城未绑定角色。本批改走客户端；"
+                         f"建议点「登录」里的「立即绑定」绑一次")
+                else:
+                    note("道聚城连续报余额不足，本批改为只用客户端购买")
         else:
             short_streak = 0
 
@@ -335,7 +367,7 @@ def buy_many(
             note("客户端无响应，等待它自己恢复…")
             try:
                 from .purchase import wait_client_back
-                if wait_client_back(lcu_holder, 40.0):
+                if wait_client_back(lcu_holder, 15.0):
                     note("已恢复，重试")
                     res = buy_one(dao, o,
                                   quantity=int(getattr(o, "cart_qty", 1) or 1),

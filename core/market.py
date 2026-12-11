@@ -615,7 +615,8 @@ def refresh_owned(m: Market, lcu: Optional[LCU] = None,
     try:
         # 余额
         try:
-            w = lcu.wallet()
+            # 短超时：客户端已僵死时不要卡 30 秒
+            w = lcu.wallet(timeout=6.0)
             m.blue_essence = int(w.get("lol_blue_essence") or 0)
         except Exception:
             pass

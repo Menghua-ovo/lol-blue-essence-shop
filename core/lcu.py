@@ -447,8 +447,9 @@ class LCU:
     def summoner(self) -> dict:
         return self.get("/lol-summoner/v1/current-summoner") or {}
 
-    def wallet(self) -> dict:
-        return self.get('/lol-inventory/v1/wallet?currencyTypes=["IP"]') or {}
+    def wallet(self, timeout: float = 30.0) -> dict:
+        return self.get('/lol-inventory/v1/wallet?currencyTypes=["IP"]',
+                        timeout=timeout) or {}
 
     def catalog(self) -> list:
         return self.get("/lol-store/v1/catalog", timeout=90) or []
