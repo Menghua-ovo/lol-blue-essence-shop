@@ -271,14 +271,18 @@ class _CDP:
                 url = t.get("webSocketDebuggerUrl")
                 if not url:
                     continue
-                try:
-                    self.ws = self._websocket.create_connection(
-                        url, timeout=15)
-                    self.last_error = ""
-                    return True
-                except Exception as e:
-                    self.last_error = f"{type(e).__name__}: {e}"
-                    continue
+                # suppress_origin=True：避免 Chrome 111+ 的 403 Forbidden
+                for kw in ({"suppress_origin": True}, {}):
+                    try:
+                        self.ws = self._websocket.create_connection(
+                            url, timeout=15, **kw)
+                        self.last_error = ""
+                        return True
+                    except TypeError:
+                        continue          # 旧版 websocket-client 不认这个参数
+                    except Exception as e:
+                        self.last_error = f"{type(e).__name__}: {e}"
+                        break
             if not targets:
                 self.last_error = f"端口 {self.port} 没有可用目标"
             time.sleep(gap)
