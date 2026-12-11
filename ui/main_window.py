@@ -460,6 +460,13 @@ class MainWindow(QMainWindow):
         self.btn_open.clicked.connect(self.do_open_chests)
         tl.addWidget(self.btn_open)
 
+        self.btn_area = QPushButton("大区")
+        self.btn_area.setToolTip(
+            "手动指定你所在的大区（如黑色玫瑰）。\n"
+            "道聚城没绑定角色时自动探测可能不准，这里可以手动改。")
+        self.btn_area.clicked.connect(self.pick_area)
+        tl.addWidget(self.btn_area)
+
         self.btn_bind = QPushButton("绑定角色")
         self.btn_bind.setToolTip(
             "道聚城没绑定角色时，买「没有原皮肤的炫彩」会失败。"
@@ -646,7 +653,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.6.4  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.6.7  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -845,6 +852,91 @@ class MainWindow(QMainWindow):
             self.btn_restart.setEnabled(True)
             self.statusBar().showMessage("客户端未恢复")
 
+    def pick_area(self):
+        """手动选择大区（大尺寸可滚动列表）。"""
+        from core.market import AREAS, area_name
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("选择大区")
+        dlg.setMinimumSize(420, 560)
+        dlg.setStyleSheet("QDialog{background:#f2f3f5;}")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+
+        t = QLabel("你在哪个大区？")
+        f = QFont()
+        f.setPointSize(12)
+        f.setBold(True)
+        t.setFont(f)
+        lay.addWidget(t)
+        tip = QLabel("道聚城按大区识别角色。选错会导致买不了炫彩。")
+        tip.setStyleSheet("color:#8a919f;font-size:12px;")
+        lay.addWidget(tip)
+
+        lw = QListWidget()
+        lw.setStyleSheet(
+            "QListWidget{background:#fff;border:1px solid #ebedf0;"
+            "border-radius:10px;font-size:13.5px;padding:4px;}"
+            "QListWidget::item{padding:9px 10px;border-radius:6px;}"
+            "QListWidget::item:selected{background:#3482ff;color:#fff;}")
+        cur_area = ""
+        if self.sess is not None and getattr(self.sess, "area", ""):
+            cur_area = str(self.sess.area)
+        elif self.catalog is not None and getattr(self.catalog, "area", ""):
+            cur_area = str(self.catalog.area)
+
+        cur_row = 0
+        for idx, (aid, name) in enumerate(sorted(AREAS.items())):
+            it = QListWidgetItem(f"{aid:>2}   {name}")
+            it.setData(Qt.UserRole, str(aid))
+            lw.addItem(it)
+            if str(aid) == cur_area:
+                cur_row = idx
+        lw.setCurrentRow(cur_row)
+        lay.addWidget(lw, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        b_cancel = QPushButton("取消")
+        b_cancel.clicked.connect(dlg.reject)
+        btns.addWidget(b_cancel)
+        b_ok = QPushButton("确定")
+        b_ok.setStyleSheet(
+            "QPushButton{background:#3482ff;color:#fff;border:none;"
+            "border-radius:8px;padding:8px 26px;font-size:13.5px;font-weight:600;}")
+        b_ok.clicked.connect(dlg.accept)
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+
+        def _dbl(item):
+            dlg.accept()
+        lw.itemDoubleClicked.connect(_dbl)
+
+        if dlg.exec() != QDialog.Accepted:
+            return
+        it = lw.currentItem()
+        if it is None:
+            return
+        aid = it.data(Qt.UserRole)
+        if self.sess is not None:
+            self.sess.area = aid
+            try:
+                login_mod.save_session(self.sess,
+                                       login_mod.default_session_path())
+            except Exception:
+                pass
+        if self.catalog is not None:
+            self.catalog.area = aid
+        self._log(f"已选择大区：{area_name(aid)}（areaid={aid}）")
+        try:
+            self.btn_area.setText(f"大区:{area_name(aid)}")
+        except Exception:
+            pass
+        if self.catalog is not None:
+            self.reload(force=True)
+
     def open_bind_page(self):
         """打开道聚城网页绑定角色。
 
@@ -877,37 +969,71 @@ class MainWindow(QMainWindow):
         if clicked is not b_open:
             return
 
-        # 用内置浏览器打开道聚城（这样已登录状态可直接绑定）
+        # 用内置浏览器打开道聚城，并自动检测绑定结果
         try:
             from core.embed_browser import EmbeddedBrowser
+            from core import login as _lm
             from PySide6.QtWidgets import QDialog, QVBoxLayout
             dlg = QDialog(self)
             dlg.setWindowTitle("绑定角色 - 道聚城")
-            dlg.resize(1060, 760)
+            dlg.resize(1320, 940)
+            dlg.setMinimumSize(1000, 700)
             lay = QVBoxLayout(dlg)
             lay.setContentsMargins(8, 8, 8, 8)
             br = EmbeddedBrowser()
             lay.addWidget(br)
-            tip = QLabel("在下方页面点「绑定角色」完成绑定，然后关掉本窗口，"
-                         "再点右上角「登录」重新读取角色。")
+            tip = QLabel("① 在下方页面点「立即绑定」 ② 选大区和角色 "
+                         "③ 绑定成功后本窗口会自动关闭并重新读取角色")
             tip.setStyleSheet(f"color:{C_TEXT2};font-size:12px;")
             lay.addWidget(tip)
             dlg.show()
             br.start("https://daoju.qq.com/lol/",
                      profile_name="ChromaShopBrowser",
-                     window_size=(1040, 660))
+                     window_size=(1300, 860))
+
+            # 轮询检测是否绑定成功
+            state = {"bound": False, "tries": 0}
+
+            def _check():
+                if state["bound"] or state["tries"] > 150:
+                    return
+                state["tries"] += 1
+                try:
+                    cdp = _lm._CDP(br.port)
+                    if cdp.ws is not None:
+                        js = cdp.eval_js(
+                            "(() => {const e=document.getElementById"
+                            "('role-binded-rolename');"
+                            "return e ? (e.innerText||'').trim() : '';})()",
+                            timeout=6)
+                        cdp.close()
+                        if js and str(js).strip():
+                            state["bound"] = True
+                            self._log(f"✓ 已绑定角色：{str(js).strip()}")
+                            dlg.accept()
+                            return
+                except Exception:
+                    pass
+                QTimer.singleShot(2000, _check)
+
+            QTimer.singleShot(3000, _check)
             dlg.exec()
             try:
                 br.stop()
             except Exception:
                 pass
-            self._log("绑定完成后，请点右上角「登录」重新读取角色")
+            if state["bound"]:
+                # 绑定成功 → 重新登录读取角色
+                self._log("绑定成功，正在重新读取角色…")
+                QTimer.singleShot(300, self.do_login)
+            else:
+                self._log("绑定未完成。绑定后请点右上角「登录」重新读取角色")
         except Exception as e:
             self._log(f"打开绑定页失败：{type(e).__name__}")
             QMessageBox.information(
                 self, "手动绑定",
                 "请用浏览器打开 https://daoju.qq.com/lol/ ，"
-                "登录后点页面上的「绑定角色」完成绑定。")
+                "登录后点页面上的「立即绑定」完成绑定。")
 
     def open_logs_folder(self):
         """打开日志文件夹，方便闪退后找到 crash.log。"""

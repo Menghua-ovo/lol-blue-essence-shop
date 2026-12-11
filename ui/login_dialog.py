@@ -178,6 +178,91 @@ class LoginPoller(QThread):
                 pass
 
 
+class CaptureWorker(QThread):
+    """手动触发：抓 Cookie + 角色（在后台跑，不卡界面）。"""
+
+    finished_session = Signal(object)
+    notice = Signal(str)
+
+    def __init__(self, port: int, parent=None):
+        super().__init__(parent)
+        self.port = port
+
+    def run(self):
+        cdp = None
+        try:
+            self.notice.emit("正在读取登录信息…")
+            cdp = login_mod._CDP(self.port)
+            if cdp.ws is None:
+                self.notice.emit("无法连接浏览器，请稍后再试")
+                self.finished_session.emit(None)
+                return
+
+            cookies = cdp.all_cookies()
+            if not cookies.get("openid") and not cookies.get("uin"):
+                self.notice.emit("还没检测到登录，请先在页面里扫码登录")
+                self.finished_session.emit(None)
+                return
+
+            cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
+            try:
+                sess = login_mod.session_from_cookie(cookie_str)
+            except Exception as e:
+                self.notice.emit(f"Cookie 解析失败：{type(e).__name__}")
+                self.finished_session.emit(None)
+                return
+
+            self.notice.emit("正在读取角色信息…")
+            inj = json.dumps({
+                "access_token": cookies.get("access_token", ""),
+                "openid": cookies.get("openid", ""),
+                "appid": cookies.get("appid", ""),
+                "acctype": cookies.get("acctype", ""),
+            }, ensure_ascii=False)
+
+            got = False
+            for attempt in range(3):
+                roles_js = cdp.eval_js(
+                    login_mod._JS_ROLE_TMPL.replace("__INJECT__", inj),
+                    timeout=25)
+                try:
+                    rj = json.loads(str(roles_js or "{}"))
+                    data = rj.get("data") or []
+                    if data:
+                        ri = (data[0] or {}).get("sRoleInfo") or {}
+                        sess.role_id = str(ri.get("roleCode") or "")
+                        sess.area = str(ri.get("areaID") or "") or sess.area
+                        sess.role_name = ri.get("roleName") or ""
+                        sess.server_name = ri.get("areaName") or ""
+                        if sess.role_id:
+                            got = True
+                            break
+                except Exception:
+                    pass
+                time.sleep(1.5)
+
+            if got:
+                self.notice.emit(f"已读取角色：{sess.role_name}")
+            else:
+                self.notice.emit(
+                    "已读取登录信息，但道聚城还没绑定角色"
+                    "（英雄/星碑会自动走客户端）")
+            try:
+                login_mod.save_session(sess, login_mod.default_session_path())
+            except Exception:
+                pass
+            self.finished_session.emit(sess)
+        except Exception as e:
+            self.notice.emit(f"读取失败：{type(e).__name__}")
+            self.finished_session.emit(None)
+        finally:
+            try:
+                if cdp:
+                    cdp.close()
+            except Exception:
+                pass
+
+
 class LoginDialog(QDialog):
     """内嵌浏览器的登录窗口。
 
@@ -190,7 +275,7 @@ class LoginDialog(QDialog):
     def __init__(self, parent=None, timeout: float = 300.0):
         super().__init__(parent)
         self.setWindowTitle("登录道聚城")
-        self.setMinimumSize(1060, 760)
+        self.setMinimumSize(1320, 920)
         self.session: Optional[Session] = None
         self._poller: Optional[LoginPoller] = None
         self._timeout = timeout
@@ -212,6 +297,25 @@ class LoginDialog(QDialog):
         self.lbl_status.setStyleSheet(f"color:{C_TEXT2};font-size:12.5px;")
         bar.addWidget(self.lbl_status)
         bar.addStretch(1)
+
+        self.lbl_bind = QLabel("绑定状态：检测中…")
+        self.lbl_bind.setStyleSheet("color:#8a919f;font-size:12.5px;")
+        bar.addWidget(self.lbl_bind)
+
+        self.btn_recheck = QPushButton("检测绑定")
+        self.btn_recheck.setToolTip("检测道聚城当前绑定了哪个大区、几个角色")
+        self.btn_recheck.clicked.connect(self._check_bind)
+        bar.addWidget(self.btn_recheck)
+
+        self.btn_capture = QPushButton("我已登录，抓取")
+        self.btn_capture.setStyleSheet(
+            "QPushButton{background:#12b76a;color:#fff;border:none;"
+            "border-radius:8px;padding:7px 18px;font-size:13px;font-weight:600;}")
+        self.btn_capture.setToolTip(
+            "在下方页面登录（如需买无原皮炫彩，先在道聚城绑定角色），"
+            "然后点这个按钮读取登录信息")
+        self.btn_capture.clicked.connect(self._manual_capture)
+        bar.addWidget(self.btn_capture)
 
         self.btn_cancel = QPushButton("取消")
         self.btn_cancel.clicked.connect(self._cancel)
@@ -294,14 +398,13 @@ class LoginDialog(QDialog):
         ok = self.browser.start(
             "https://daoju.qq.com/lol/",
             profile_name="ChromaShopBrowser",
-            window_size=(1040, 680))
+            window_size=(1300, 840))
         if not ok:
             return
-        # 启动轮询
-        self._poller = LoginPoller(self.browser.port, self._timeout, self)
-        self._poller.notice.connect(self._on_status)
-        self._poller.finished_session.connect(self._on_session)
-        self._poller.start()
+        # 不自动抓取，等用户点「我已登录，抓取」
+        self.lbl_status.setText("请先在下方页面登录；如需买无原皮炫彩，"
+                                "先在页面点「立即绑定」选好大区")
+        QTimer.singleShot(3000, self._check_bind)
 
     @Slot(str)
     def _on_status(self, m: str):
@@ -402,11 +505,98 @@ class LoginDialog(QDialog):
             pass
         self.accept()
 
+    def _check_bind(self):
+        """检测道聚城绑定了哪个大区、几个角色。"""
+        self.btn_recheck.setEnabled(False)
+        self.lbl_bind.setText("绑定状态：检测中…")
+        try:
+            from core import daoju as _dj
+            from core import login as _lm
+            sess = _lm.load_session(_lm.default_session_path())
+            if sess is None:
+                # 用浏览器里的 cookie
+                cdp = _lm._CDP(self.browser.port)
+                if cdp.ws is None:
+                    self.lbl_bind.setText("绑定状态：读取失败")
+                    self.btn_recheck.setEnabled(True)
+                    return
+                cookies = cdp.all_cookies()
+                cdp.close()
+                if not cookies.get("openid") and not cookies.get("uin"):
+                    self.lbl_bind.setText("绑定状态：未登录")
+                    self.btn_recheck.setEnabled(True)
+                    return
+                sess = _lm.session_from_cookie(
+                    "; ".join(f"{k}={v}" for k, v in cookies.items()))
+
+            d = _dj.DaoJu(sess)
+            roles = d.list_roles()
+            if not roles:
+                self.lbl_bind.setText("绑定状态：★ 未绑定角色")
+                self.lbl_bind.setStyleSheet("color:#f04438;font-size:12.5px;")
+                self.lbl_status.setText(
+                    "道聚城未绑定角色。要买无原皮炫彩请点页面上的「立即绑定」"
+                    "选大区和角色；英雄/星碑不需要绑定")
+            else:
+                parts = []
+                for r in roles[:3]:
+                    nm = getattr(r, "role_name", "") or ""
+                    ar = getattr(r, "server_name", "") or ""
+                    parts.append(f"{ar}·{nm}" if ar or nm else "?")
+                self.lbl_bind.setText(
+                    f"绑定状态：已绑定 {len(roles)} 个角色（" + "、".join(parts) + "）")
+                self.lbl_bind.setStyleSheet("color:#12b76a;font-size:12.5px;")
+                self.lbl_status.setText("已绑定角色，点「我已登录，抓取」即可")
+        except Exception as e:
+            self.lbl_bind.setText(f"绑定状态：检测失败（{type(e).__name__}）")
+        finally:
+            self.btn_recheck.setEnabled(True)
+
+    def _manual_capture(self):
+        """手动抓取 Cookie + 角色。"""
+        if getattr(self, "_cap_thread", None) is not None:
+            return
+        if self.browser.port <= 0:
+            self.lbl_status.setText("浏览器还没就绪，稍等一下")
+            return
+        self.btn_capture.setEnabled(False)
+        self.btn_capture.setText("读取中…")
+        self._cap_thread = CaptureWorker(self.browser.port, self)
+        self._cap_thread.notice.connect(self._on_status)
+        self._cap_thread.finished_session.connect(self._on_capture_done)
+        self._cap_thread.start()
+
+    @Slot(object)
+    def _on_capture_done(self, sess):
+        if getattr(self, "_cap_thread", None) is not None:
+            try:
+                self._cap_thread.wait(2000)
+            except Exception:
+                pass
+            self._cap_thread = None
+        self.btn_capture.setEnabled(True)
+        self.btn_capture.setText("我已登录，抓取")
+        if sess is None:
+            return
+        self.session = sess
+        try:
+            login_mod.save_session(sess, login_mod.default_session_path())
+        except Exception:
+            pass
+        self.accept()
+
     def _cancel(self):
         self.reject()
 
     # ------------------------------------------------ 清理
     def _shutdown(self):
+        t = getattr(self, "_cap_thread", None)
+        if t is not None:
+            try:
+                t.wait(2000)
+            except Exception:
+                pass
+            self._cap_thread = None
         if self._poller is not None:
             try:
                 self._poller.stop()

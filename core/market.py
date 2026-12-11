@@ -206,8 +206,33 @@ class Market:
         return sorted({o.price for o in src if o.price > 0})
 
 
-def find_area(dao: DaoJu, max_area: int = 20) -> str:
-    """扫 area 1..N，取已拥有条目最多的那个（即用户所在大区）。"""
+# 国服 LoL 大区（道聚城的 areaid）
+AREAS: dict = {
+    1: "艾欧尼亚", 2: "祖安", 3: "诺克萨斯", 4: "班德尔城",
+    5: "皮尔特沃夫", 6: "战争学院", 7: "巨神峰", 8: "雷瑟守备",
+    9: "裁决之地", 10: "暗影岛", 11: "钢铁烈阳", 12: "水晶之痕",
+    13: "均衡教派", 14: "黑色玫瑰", 15: "影流", 16: "守望者",
+    17: "教育网", 18: "征服之海", 19: "卡拉曼达", 20: "皮城警备",
+    21: "男爵领域", 22: "峡谷之巅", 23: "巨龙之巢", 24: "试炼之地",
+}
+
+
+def area_name(area: str) -> str:
+    try:
+        return AREAS.get(int(area), f"大区{area}")
+    except Exception:
+        return f"大区{area}"
+
+
+def find_area(dao: DaoJu, max_area: int = 20,
+              prefer: str = "") -> str:
+    """确定大区。
+
+    prefer 非空时直接用它（用户手动选的），不再扫描。
+    否则扫 area 1..N，取已拥有条目最多的那个。
+    """
+    if prefer:
+        return str(prefer)
     best = ("1", -1)
     for a in range(1, max_area + 1):
         try:
