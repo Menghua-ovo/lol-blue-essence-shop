@@ -10,13 +10,13 @@
 
 **直接下载（推荐）**
 
-👉 **[ChromaShopHelper-v2.8.1-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.8.1/ChromaShopHelper-v2.8.1-win64.zip)** （28.5 MB）
+👉 **[ChromaShopHelper-v2.8.2-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.8.2/ChromaShopHelper-v2.8.2-win64.zip)** （28.5 MB）
 
 或前往 [Releases 页面](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases) 下载最新版。
 
 **使用步骤**
 
-1. 解压 `ChromaShopHelper-v2.8.1-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
+1. 解压 `ChromaShopHelper-v2.8.2-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
 2. 启动英雄联盟客户端并登录
 3. 双击 `精粹商店助手.exe`
 4. 首次点右上角 **「登录」**，在弹出的窗口里扫码登录道聚城（微信 / QQ 均可），

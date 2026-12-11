@@ -683,7 +683,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.8.1  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.8.2  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -2120,21 +2120,85 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(e)
 
 
+def _find_guide() -> str:
+    """找使用说明.txt（打包后在 exe 同目录）。"""
+    import sys as _sys
+    cands = []
+    try:
+        if getattr(_sys, "frozen", False):
+            base = os.path.dirname(os.path.abspath(_sys.executable))
+            cands.append(os.path.join(base, "使用说明.txt"))
+        else:
+            here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            cands.append(os.path.join(here, "使用说明.txt"))
+    except Exception:
+        pass
+    try:
+        meipass = getattr(_sys, "_MEIPASS", "")
+        if meipass:
+            cands.append(os.path.join(meipass, "使用说明.txt"))
+    except Exception:
+        pass
+    # 兜底：当前工作目录
+    try:
+        cands.append(os.path.join(os.getcwd(), "使用说明.txt"))
+    except Exception:
+        pass
+    for p in cands:
+        try:
+            if os.path.isfile(p):
+                return p
+        except Exception:
+            continue
+    return ""
+
+
+def _open_guide(parent):
+    """用系统默认程序打开使用说明。"""
+    p = _find_guide()
+    try:
+        if p:
+            os.startfile(p)          # Windows 默认程序打开
+            return True
+    except Exception:
+        pass
+    # 打开失败 → 手动找
+    try:
+        QMessageBox.information(
+            parent, "使用说明",
+            "没找到「使用说明.txt」。\n\n"
+            "它应该和 exe 放在同一个文件夹里。\n"
+            "如果解压时漏了，请重新解压整个压缩包。")
+    except Exception:
+        pass
+    return False
+
+
 def _show_about(parent):
-    """启动时的作者/反馈声明弹窗。非模态，避免挡住主窗口。"""
+    """启动时的作者/反馈声明弹窗。点「确定」自动打开使用说明。"""
     box = QMessageBox(parent)
-    box.setWindowTitle("提示")
+    box.setWindowTitle("使用前请先阅读使用说明")
     box.setIcon(QMessageBox.Warning)
     box.setText(
         f"本工具作者：{AUTHOR}\n"
         f"BUG反馈请联系QQ：{FEEDBACK_QQ}\n"
         "本软件免费，请勿用于商业用途")
+    box.setInformativeText(
+        "★ 点「确定」会自动打开《使用说明.txt》，建议先看一遍。\n"
+        "（里面写了怎么登录、怎么绑定角色、买不了怎么办）")
     box.setStandardButtons(QMessageBox.Ok)
     btn = box.button(QMessageBox.Ok)
     if btn is not None:
-        btn.setText("确定")
+        btn.setText("确定（打开使用说明）")
     box.setModal(False)
     parent._about_box = box          # 保住引用，防止被回收
+
+    # 点确定 → 打开使用说明
+    try:
+        btn.clicked.connect(lambda: _open_guide(parent))
+    except Exception:
+        pass
+
     box.show()
 
 
