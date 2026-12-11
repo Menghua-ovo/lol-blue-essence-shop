@@ -139,6 +139,18 @@ def main():
         shutil.copy2(guide, os.path.join(OUT_DIR, "使用说明.txt"))
     print(f"  已复制到 {OUT_DIR}")
 
+    # ---------- 7. 同步上传脚本版本号（避免传错包）----------
+    try:
+        up = os.path.join(ROOT, "tools", "upload_release.py")
+        if os.path.exists(up):
+            u = open(up, encoding="utf-8").read()
+            u = re.sub(r'TAG = "v[\d.]+"', 'TAG = "' + tag + '"', u)
+            u = re.sub(r'ChromaShopHelper-v[\d.]+-win64\.zip', zip_ascii, u)
+            open(up, "w", encoding="utf-8").write(u)
+            print("  上传脚本已同步到 " + tag)
+    except Exception as e:
+        print("  上传脚本同步失败：" + str(e))
+
     print(f"\n完成：{tag}")
     print(f"  {OUT_DIR}\\{zip_cn}")
     print(f"  {OUT_DIR}\\程序\\{exe_name}.exe")
