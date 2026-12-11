@@ -393,6 +393,7 @@ class MainWindow(QMainWindow):
         self.cart: dict = {}
         self._reload_pending = False
         self._manual_essence = 0
+        self._asset_failed: set = set()
         self._reload_pending_force = False
         self._open_thread: Optional[QThread] = None
         self._open_worker = None
@@ -653,7 +654,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.7.0  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.7.3  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -1494,20 +1495,46 @@ class MainWindow(QMainWindow):
         return
 
     def _fetch_asset(self, key: str):
-        """后台线程只负责取字节，QPixmap 由主线程创建。"""
-        if not key or not self.lcu:
+        """后台线程只负责取字节，QPixmap 由主线程创建。
+
+        key 有两种：
+            · LCU 资源路径（/lol-game-data/assets/…）→ 本地取
+            · 道聚城图片 URL（https://game.gtimg.cn/…）→ 网络下载
+        """
+        if not key:
             return
+        is_url = key.startswith(("http://", "https://", "//"))
+        if not is_url and not self.lcu:
+            return
+        if not is_url and key in self._asset_failed:
+            return
+
         lcu = self.lcu
         outer = self
 
         class R(QRunnable):
             def run(self):
+                data = b""
                 try:
-                    data = lcu.asset(key)
+                    if is_url:
+                        import requests
+                        url = ("https:" + key) if key.startswith("//") else key
+                        r = requests.get(
+                            url, timeout=12,
+                            headers={
+                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; "
+                                              "Win64; x64) AppleWebKit/537.36 "
+                                              "Chrome/120 Safari/537.36",
+                                "Referer": "https://daoju.qq.com/",
+                            })
+                        if r.status_code == 200:
+                            data = r.content
+                    else:
+                        data = lcu.asset(key)
                 except Exception:
-                    return
+                    data = b""
                 try:
-                    outer.sig_asset.emit(key, data)   # 夸线程 → 排队到主线程
+                    outer.sig_asset.emit(key, data or b"")
                 except RuntimeError:
                     pass
 
@@ -1519,7 +1546,13 @@ class MainWindow(QMainWindow):
     @Slot(str, bytes)
     def _on_asset(self, key: str, data: bytes):
         pm = QPixmap()
-        if not pm.loadFromData(data):
+        if not data or not pm.loadFromData(data):
+            try:
+                self._asset_failed.add(key)
+            except Exception:
+                pass
+            if key == self._cur_preview_path:
+                self.lb_preview.setText("预览加载失败")
             return
         self._pm_cache[key] = pm
 

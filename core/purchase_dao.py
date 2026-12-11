@@ -43,6 +43,14 @@ def _is_fatal(msg: str) -> bool:
                                   "不支持免费支付", "登录态"))
 
 
+def _needs_client_restart(msg: str) -> bool:
+    """客户端购买服务进入异常状态，重启 Ux 才能恢复。"""
+    m = msg or ""
+    return ("RPC_ERROR" in m or "HTTP 500" in m
+            or "httpStatus" in m and "500" in m
+            or "purchase" in m.lower() and "error" in m.lower())
+
+
 def _is_balance(msg: str) -> bool:
     """道聚城说余额不足。
 
@@ -185,6 +193,25 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
     return BuyResult(offer, False, False, last or "未知错误", quantity)
 
 
+def _restart_client(lcu_holder: dict, note, reason: str = "") -> bool:
+    """重启客户端界面，等它就绪。返回是否成功。"""
+    try:
+        from .lcu import restart_ux, wait_ux_back
+        if reason:
+            note(f"{reason}，重启客户端…")
+        else:
+            note("重启客户端界面…")
+        if restart_ux() and wait_ux_back(90):
+            from .lcu import LCU as _L
+            lcu_holder["lcu"] = _L()
+            note("客户端已恢复")
+            return True
+        note("客户端重启未成功")
+    except Exception as e:
+        note(f"重启客户端失败：{type(e).__name__}")
+    return False
+
+
 def buy_many(
     dao: DaoJu,
     offers: list,
@@ -231,17 +258,8 @@ def buy_many(
         # LCU 通道：到批边界先主动重启，避免撞上僵死
         if (src == "lcu" and not dry_run and lcu_done
                 and lcu_done % batch_size == 0):
-            note(f"客户端已连买 {lcu_done} 笔，重启界面以防卡死…")
-            try:
-                from .lcu import restart_ux, wait_ux_back
-                if restart_ux() and wait_ux_back(90):
-                    from .lcu import LCU as _L
-                    lcu_holder["lcu"] = _L()
-                    note("已就绪，继续")
-                else:
-                    note("重启未成功，尝试继续")
-            except Exception:
-                pass
+            _restart_client(lcu_holder, note,
+                            f"客户端已连买 {lcu_done} 笔")
 
         q = int(getattr(o, "cart_qty", quantity) or 1)
         res = buy_one(dao, o, quantity=q, dry_run=dry_run,
@@ -252,9 +270,25 @@ def buy_many(
             short_streak += 1
             if short_streak >= 3 and not dao_dead:
                 dao_dead = True
-                note("道聚城连续报余额不足，本批改为只用客户端购买")
+                note("道聚城连续报余额不足（多半是没绑定角色），"
+                     "本批改为只用客户端购买；建议点「绑定角色」"
+                     "绑一次，道聚城通道会快很多")
         else:
             short_streak = 0
+
+        # 保底购买也算客户端下单（否则永远不会触发重启）
+        if "客户端" in (res.message or ""):
+            lcu_done += 1
+
+        # 客户端服务异常（RPC_ERROR / 500 / 断连）→ 重启后重试一次
+        if not res.ok and not res.skipped and _needs_client_restart(res.message):
+            if _restart_client(lcu_holder, note, "客户端购买服务异常"):
+                res = buy_one(dao, o,
+                              quantity=int(getattr(o, "cart_qty", q) or q),
+                              dry_run=dry_run,
+                              lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
+                if res.ok:
+                    lcu_done += 1
 
         # LCU 断连：等恢复后重试一次
         if (src == "lcu" and not res.ok

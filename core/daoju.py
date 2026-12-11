@@ -311,11 +311,20 @@ class DaoJu:
         """
         d = {}
         if self.sess.uses_openid:
-            acc = self.sess.acctype or ("wx" if self.sess.cookies.get("acctype") == "wx" else "qc")
+            acc = self.sess.acctype or (
+                "wx" if self.sess.cookies.get("acctype") == "wx" else "qc")
+            at = self.sess.cookies.get("access_token", "")
             d["acctype"] = acc
             d["openid"] = self.sess.cookies.get("openid", "")
             d["appid"] = self.sess.cookies.get("appid", "")
-            d["access_token"] = self.sess.cookies.get("access_token", "")
+            d["access_token"] = at
+            # p_tk：openid 体系都要（微信尤其需要）
+            if at:
+                d["p_tk"] = str(calc_p_tk(at))
+            # 微信账号需要 gopenid 转换，否则服务端认不出角色
+            if acc == "wx":
+                d["_need_trans_gopenid"] = "1"
+                d["_target_appid"] = "wxb406849bf1dd5"
         return d
 
     def _cookie_hdr(self) -> dict:
@@ -557,7 +566,8 @@ class DaoJu:
                                "adidx": 0, "ridx": 0}, separators=(",", ":")),
             "appext": json.dumps({"sfileMD5": "", "user_price": goods.price},
                                  separators=(",", ":")),
-            "reportUserUin": self.sess.uin,
+            "reportUserUin": self.sess.uin or self.sess.cookies.get(
+                "openid", ""),
         }
         p.update(self._auth())
         r = self.http.get(BASE, params=p, headers=self._cookie_hdr(),
