@@ -653,7 +653,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.6.7  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.6.8  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):

@@ -20,13 +20,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import time
 import subprocess
 import sys
 from ctypes import wintypes
 from typing import Optional
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 user32 = ctypes.windll.user32
 user32.SetParent.restype = wintypes.HWND
@@ -312,8 +313,40 @@ class EmbeddedBrowser(QWidget):
         self.hwnd = h
         self._sync_size(force=True)
         self._timer.stop()
-        self.status.emit("浏览器已就绪")
-        self.ready.emit(True)
+
+        # 确认调试端口可用（决定后面能否抓 Cookie）
+        self.status.emit("正在连接浏览器…")
+        QApplication.processEvents()
+        if self._wait_debug_port(12.0):
+            self.status.emit("浏览器已就绪")
+            self.ready.emit(True)
+        else:
+            self.status.emit(
+                f"页面已打开，但调试端口 {self.port} 未就绪"
+                "（可能被杀毒软件拦截），请点「检测绑定」重试")
+            self.ready.emit(True)
+
+    def _wait_debug_port(self, timeout: float = 12.0) -> bool:
+        """确认 --remote-debugging-port 真的在监听。
+
+        为什么需要：
+            窗口嵌入成功不代表调试端口可用。端口没起来时，
+            后面抓 Cookie / 读角色都会报「无法连接浏览器」。
+        """
+        import urllib.request
+        deadline = time.time() + timeout
+        url = f"http://127.0.0.1:{self.port}/json/version"
+        while time.time() < deadline:
+            try:
+                r = urllib.request.urlopen(url, timeout=1.5)
+                if r.status == 200:
+                    self.debug_ok = True
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.4)
+        self.debug_ok = False
+        return False
 
     def _sync_size(self, force: bool = False):
         if self.hwnd is None:

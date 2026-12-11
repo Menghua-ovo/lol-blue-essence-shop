@@ -244,6 +244,7 @@ class _CDP:
         import websocket
         self.port = port
         self.ws = None
+        self.last_error = ""
         self._mid = 0
         self._websocket = websocket
         self._connect()
@@ -256,17 +257,38 @@ class _CDP:
         except Exception:
             return []
 
-    def _connect(self) -> bool:
-        for t in self._targets():
-            if t.get("type") != "page":
-                continue
-            try:
-                self.ws = self._websocket.create_connection(
-                    t["webSocketDebuggerUrl"], timeout=30)
-                return True
-            except Exception:
-                continue
+    def _connect(self, attempts: int = 12, gap: float = 0.6) -> bool:
+        """连接调试端口。
+
+        浏览器刚启动时 /json 可能还是空的，或者页面还没建好，
+        所以这里重试若干次，并优先连 page、其次其它带 ws 的 target。
+        """
+        for i in range(max(1, attempts)):
+            targets = self._targets()
+            pages = [t for t in targets if t.get("type") == "page"]
+            others = [t for t in targets if t.get("type") != "page"]
+            for t in pages + others:
+                url = t.get("webSocketDebuggerUrl")
+                if not url:
+                    continue
+                try:
+                    self.ws = self._websocket.create_connection(
+                        url, timeout=15)
+                    self.last_error = ""
+                    return True
+                except Exception as e:
+                    self.last_error = f"{type(e).__name__}: {e}"
+                    continue
+            if not targets:
+                self.last_error = f"端口 {self.port} 没有可用目标"
+            time.sleep(gap)
         return False
+
+    def info(self) -> str:
+        """诊断信息（给界面显示用）。"""
+        ts = self._targets()
+        return (f"端口={self.port} 目标数={len(ts)} "
+                f"错误={getattr(self, 'last_error', '') or '无'}")
 
     def call(self, method: str, params: dict | None = None,
              timeout: float = 20.0) -> dict | None:

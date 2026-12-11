@@ -178,6 +178,68 @@ class LoginPoller(QThread):
                 pass
 
 
+class BindCheckWorker(QThread):
+    """从浏览器实时读 Cookie → 查道聚城绑定的角色。"""
+
+    done = Signal(bool, str, str)     # ok, 状态文字, 详情
+
+    def __init__(self, port: int, parent=None):
+        super().__init__(parent)
+        self.port = port
+
+    def run(self):
+        try:
+            cdp = login_mod._CDP(self.port)
+            if cdp.ws is None:
+                try:
+                    diag = cdp.info()
+                except Exception:
+                    diag = f"端口={self.port}"
+                self.done.emit(False, "读取失败", diag)
+                return
+            try:
+                cookies = cdp.all_cookies()
+            finally:
+                try:
+                    cdp.close()
+                except Exception:
+                    pass
+
+            if not cookies.get("openid") and not cookies.get("uin"):
+                self.done.emit(False, "未登录", "页面还没登录")
+                return
+
+            from core import daoju as _dj
+            sess = login_mod.session_from_cookie(
+                "; ".join(f"{k}={v}" for k, v in cookies.items()))
+            roles = _dj.DaoJu(sess).list_roles()
+            if not roles:
+                self.done.emit(
+                    True, "★ 未绑定角色",
+                    "点页面左侧「切换」绑定大区和角色")
+                return
+            def _g(r, *keys):
+                for k in keys:
+                    v = r.get(k) if isinstance(r, dict) else getattr(r, k, None)
+                    if v:
+                        return str(v)
+                return ""
+            parts = []
+            for r in roles[:3]:
+                nm = _g(r, "name", "role_name", "roleName")
+                sv = _g(r, "server", "server_name", "areaName")
+                ar = _g(r, "area", "area_id", "areaID")
+                if not sv and ar:
+                    from core.market import area_name
+                    sv = area_name(ar)
+                parts.append(f"{sv}·{nm}" if sv or nm else "?")
+            self.done.emit(
+                True, f"已绑定 {len(roles)} 个角色（" + "、".join(parts) + "）",
+                "")
+        except Exception as e:
+            self.done.emit(False, "检测失败", f"{type(e).__name__}")
+
+
 class CaptureWorker(QThread):
     """手动触发：抓 Cookie + 角色（在后台跑，不卡界面）。"""
 
@@ -194,7 +256,11 @@ class CaptureWorker(QThread):
             self.notice.emit("正在读取登录信息…")
             cdp = login_mod._CDP(self.port)
             if cdp.ws is None:
-                self.notice.emit("无法连接浏览器，请稍后再试")
+                try:
+                    diag = cdp.info()
+                except Exception:
+                    diag = f"端口={self.port}"
+                self.notice.emit(f"无法连接浏览器（{diag}）")
                 self.finished_session.emit(None)
                 return
 
@@ -404,7 +470,7 @@ class LoginDialog(QDialog):
         # 不自动抓取，等用户点「我已登录，抓取」
         self.lbl_status.setText("请先在下方页面登录；如需买无原皮炫彩，"
                                 "先在页面点「立即绑定」选好大区")
-        QTimer.singleShot(3000, self._check_bind)
+        QTimer.singleShot(6000, self._check_bind)
 
     @Slot(str)
     def _on_status(self, m: str):
@@ -506,51 +572,42 @@ class LoginDialog(QDialog):
         self.accept()
 
     def _check_bind(self):
-        """检测道聚城绑定了哪个大区、几个角色。"""
+        """从浏览器实时检测绑定状态（后台线程）。"""
+        if getattr(self, "_chk_thread", None) is not None:
+            return
+        if self.browser.port <= 0:
+            self.lbl_bind.setText("绑定状态：浏览器未就绪")
+            return
         self.btn_recheck.setEnabled(False)
         self.lbl_bind.setText("绑定状态：检测中…")
-        try:
-            from core import daoju as _dj
-            from core import login as _lm
-            sess = _lm.load_session(_lm.default_session_path())
-            if sess is None:
-                # 用浏览器里的 cookie
-                cdp = _lm._CDP(self.browser.port)
-                if cdp.ws is None:
-                    self.lbl_bind.setText("绑定状态：读取失败")
-                    self.btn_recheck.setEnabled(True)
-                    return
-                cookies = cdp.all_cookies()
-                cdp.close()
-                if not cookies.get("openid") and not cookies.get("uin"):
-                    self.lbl_bind.setText("绑定状态：未登录")
-                    self.btn_recheck.setEnabled(True)
-                    return
-                sess = _lm.session_from_cookie(
-                    "; ".join(f"{k}={v}" for k, v in cookies.items()))
+        self.lbl_bind.setStyleSheet("color:#8a919f;font-size:12.5px;")
+        self._chk_thread = BindCheckWorker(self.browser.port, self)
+        self._chk_thread.done.connect(self._on_bind_checked)
+        self._chk_thread.start()
 
-            d = _dj.DaoJu(sess)
-            roles = d.list_roles()
-            if not roles:
-                self.lbl_bind.setText("绑定状态：★ 未绑定角色")
-                self.lbl_bind.setStyleSheet("color:#f04438;font-size:12.5px;")
-                self.lbl_status.setText(
-                    "道聚城未绑定角色。要买无原皮炫彩请点页面上的「立即绑定」"
-                    "选大区和角色；英雄/星碑不需要绑定")
-            else:
-                parts = []
-                for r in roles[:3]:
-                    nm = getattr(r, "role_name", "") or ""
-                    ar = getattr(r, "server_name", "") or ""
-                    parts.append(f"{ar}·{nm}" if ar or nm else "?")
-                self.lbl_bind.setText(
-                    f"绑定状态：已绑定 {len(roles)} 个角色（" + "、".join(parts) + "）")
-                self.lbl_bind.setStyleSheet("color:#12b76a;font-size:12.5px;")
-                self.lbl_status.setText("已绑定角色，点「我已登录，抓取」即可")
-        except Exception as e:
-            self.lbl_bind.setText(f"绑定状态：检测失败（{type(e).__name__}）")
-        finally:
-            self.btn_recheck.setEnabled(True)
+    @Slot(bool, str, str)
+    def _on_bind_checked(self, ok, text, detail):
+        if getattr(self, "_chk_thread", None) is not None:
+            try:
+                self._chk_thread.wait(3000)
+            except Exception:
+                pass
+            self._chk_thread = None
+        self.btn_recheck.setEnabled(True)
+        self.lbl_bind.setText(f"绑定状态：{text}")
+        if not ok:
+            self.lbl_bind.setStyleSheet("color:#f79009;font-size:12.5px;")
+            if detail:
+                self.lbl_status.setText(f"检测失败：{detail}")
+            return
+        if "未绑定" in text:
+            self.lbl_bind.setStyleSheet("color:#f04438;font-size:12.5px;")
+            self.lbl_status.setText(
+                "道聚城未绑定角色。要买无原皮炫彩请点页面左侧「切换」"
+                "绑定大区和角色；英雄/星碑不需要绑定")
+        else:
+            self.lbl_bind.setStyleSheet("color:#12b76a;font-size:12.5px;")
+            self.lbl_status.setText("已绑定角色，点「我已登录，抓取」即可")
 
     def _manual_capture(self):
         """手动抓取 Cookie + 角色。"""
