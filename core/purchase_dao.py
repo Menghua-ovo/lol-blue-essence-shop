@@ -220,15 +220,19 @@ def buy_many(
     delay: float = 0.7,
     quantity: int = 1,
     lcu=None,
-    batch_size: int = 4,
+    batch_size: int = 4,          # 兼容旧调用，已不再用于主动重启
     on_progress: Optional[Callable[[int, int, BuyResult], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
     on_reconnect: Optional[Callable[[str], None]] = None,
 ) -> list[BuyResult]:
     """顺序下单，自动按通道分流。
 
-    道聚城通道：有频率限制，用退避重试处理，不需要重启客户端。
-    LCU 通道：连续下单会僵死，实测 4 笔就可能出问题，所以每 batch_size 笔主动重启 Ux（默认 4）。
+    重启策略（v2.8.0 起）：
+        不主动重启。只有某笔真的失败（RPC_ERROR / 500 / 断连）才考虑：
+            ① 先原地重试 2 次（不碰客户端）
+            ② 仍失败 → 重启客户端一次，然后再试
+        且有冷却（COOLDOWN 秒内不重复重启）和上限（一批最多 MAX_RESTARTS 次），
+        避免把客户端本身拖死。
     """
     results: list[BuyResult] = []
     total = len(offers)
@@ -237,6 +241,28 @@ def buy_many(
     balance = None
     dao_dead = False          # 道聚城余额不足熔断
     short_streak = 0
+    # 重启闸门
+    COOLDOWN = 90.0           # 两次重启之间至少间隔（秒）
+    MAX_RESTARTS = 3          # 一批最多重启次数
+    last_restart = [0.0]
+    restarts = [0]
+
+    def try_restart(reason: str) -> bool:
+        """受冷却与次数限制的重启。返回是否真的重启并成功。"""
+        if _needs_client_restart_disabled:
+            return False
+        if restarts[0] >= MAX_RESTARTS:
+            note(f"{reason}，但本批已重启 {restarts[0]} 次，不再重启，继续尝试")
+            return False
+        gap = time.time() - last_restart[0]
+        if last_restart[0] and gap < COOLDOWN:
+            note(f"{reason}，{COOLDOWN - gap:.0f}s 前刚重启过，先不重启，直接重试")
+            return False
+        restarts[0] += 1
+        last_restart[0] = time.time()
+        return _restart_client(lcu_holder, note, reason)
+
+    _needs_client_restart_disabled = False
 
     def note(m):
         if on_reconnect:
@@ -254,12 +280,7 @@ def buy_many(
             break
 
         src = getattr(o, "source", "daoju")
-
-        # LCU 通道：到批边界先主动重启，避免撞上僵死
-        if (src == "lcu" and not dry_run and lcu_done
-                and lcu_done % batch_size == 0):
-            _restart_client(lcu_holder, note,
-                            f"客户端已连买 {lcu_done} 笔")
+        # 注意：不再做「每 N 笔主动重启」。频繁重启会把客户端拖死。
 
         q = int(getattr(o, "cart_qty", quantity) or 1)
         res = buy_one(dao, o, quantity=q, dry_run=dry_run,
@@ -280,26 +301,47 @@ def buy_many(
         if "客户端" in (res.message or ""):
             lcu_done += 1
 
-        # 客户端服务异常（RPC_ERROR / 500 / 断连）→ 重启后重试一次
-        if not res.ok and not res.skipped and _needs_client_restart(res.message):
-            if _restart_client(lcu_holder, note, "客户端购买服务异常"):
-                res = buy_one(dao, o,
-                              quantity=int(getattr(o, "cart_qty", q) or q),
-                              dry_run=dry_run,
+        # 失败处理：先原地重试（不碰客户端），仍不行才考虑重启一次
+        if (not res.ok and not res.skipped
+                and _needs_client_restart(res.message)):
+            qq = int(getattr(o, "cart_qty", q) or q)
+            # ① 原地重试 2 次，间隔 2s / 4s
+            for _try in range(2):
+                note(f"客户端暂时异常，{2 * (_try + 1)}s 后原地重试"
+                     f"（{_try + 1}/2）…")
+                time.sleep(2.0 * (_try + 1))
+                res = buy_one(dao, o, quantity=qq, dry_run=dry_run,
                               lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
-                if res.ok:
-                    lcu_done += 1
+                if res.ok or res.skipped:
+                    break
+            # ② 还不行 → 受闸门限制地重启一次，再试
+            if not res.ok and not res.skipped:
+                if try_restart("客户端确实卡住了"):
+                    res = buy_one(dao, o, quantity=qq, dry_run=dry_run,
+                                  lcu=lcu_holder.get("lcu"),
+                                  dao_dead=dao_dead)
+                else:
+                    # 不重启也给最后一次机会
+                    res = buy_one(dao, o, quantity=qq, dry_run=dry_run,
+                                  lcu=lcu_holder.get("lcu"),
+                                  dao_dead=dao_dead)
+            if res.ok:
+                lcu_done += 1
 
-        # LCU 断连：等恢复后重试一次
-        if (src == "lcu" and not res.ok
+        # 纯断连（超时/无响应）：等它自己回来，不重启
+        if (not res.ok and not res.skipped
                 and any(k in res.message for k in
                         ("timed out", "10061", "10054", "无响应", "Connection"))):
-            note("客户端无响应，等待恢复…")
+            note("客户端无响应，等待它自己恢复…")
             try:
                 from .purchase import wait_client_back
                 if wait_client_back(lcu_holder, 40.0):
                     note("已恢复，重试")
-                    res = buy_one(dao, o, quantity=int(getattr(o, "cart_qty", 1) or 1), lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
+                    res = buy_one(dao, o,
+                                  quantity=int(getattr(o, "cart_qty", 1) or 1),
+                                  dry_run=dry_run,
+                                  lcu=lcu_holder.get("lcu"),
+                                  dao_dead=dao_dead)
             except Exception:
                 pass
 

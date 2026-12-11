@@ -480,10 +480,6 @@ class MainWindow(QMainWindow):
         self.btn_refresh.setToolTip("刷新数据 (F5)")
         self.btn_refresh.clicked.connect(self.reload)
         tl.addWidget(self.btn_refresh)
-        self.btn_diag = QPushButton("诊断")
-        self.btn_diag.setToolTip("查看连接状态、账号信息，并可打开日志文件夹")
-        self.btn_diag.clicked.connect(self.show_diag)
-        tl.addWidget(self.btn_diag)
 
         self.btn_open = QPushButton("开箱")
         self.btn_open.setToolTip(
@@ -666,12 +662,13 @@ class MainWindow(QMainWindow):
         log_row = QHBoxLayout()
         log_row.setSpacing(8)
         log_row.addWidget(self.log, 1)
-        self.btn_logs = QPushButton("抓日志")
+        self.btn_logs = QPushButton("诊断/日志")
         self.btn_logs.setToolTip(
-            "打开日志文件夹（闪退后把 crash_history.log 发给作者）")
+            "查看连接诊断信息、最近的日志，并可直接打开日志文件夹\n"
+            "（闪退后把 crash_history.log 发给作者）")
         self.btn_logs.setFixedWidth(96)
         self.btn_logs.setFixedHeight(34)
-        self.btn_logs.clicked.connect(self.open_logs_folder)
+        self.btn_logs.clicked.connect(self.show_diag)
         # 贴日志框右上角，不要被拉伸
         log_row.addWidget(self.btn_logs, 0, Qt.AlignTop)
         root.addLayout(log_row)
@@ -686,7 +683,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.7.9  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.8.1  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -952,14 +949,43 @@ class MainWindow(QMainWindow):
         except Exception as e:
             info = {"error": f"{type(e).__name__}: {e}"}
         txt = _json.dumps(info, ensure_ascii=False, indent=2)
+
+        # 附上最近日志（方便直接看出错在哪）
+        tail = ""
+        try:
+            import os as _os
+            d = _os.path.join(
+                _os.environ.get("LOCALAPPDATA") or _os.path.expanduser("~"),
+                "ChromaShopHelper")
+            for fn in ("crash.log", "crash_history.log"):
+                fp = _os.path.join(d, fn)
+                if _os.path.exists(fp) and _os.path.getsize(fp) > 0:
+                    with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                        lines = f.readlines()[-40:]
+                    tail += f"\n\n===== {fn}（末尾 {len(lines)} 行）=====\n"
+                    tail += "".join(lines)
+                    break
+            ap = _os.path.join(d, "app.log")
+            if _os.path.exists(ap):
+                with open(ap, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()[-25:]
+                tail += "\n\n===== app.log（末尾 25 行）=====\n" + "".join(lines)
+        except Exception:
+            pass
+
         box = QMessageBox(self)
-        box.setWindowTitle("连接诊断")
+        box.setWindowTitle("诊断 / 日志")
         box.setIcon(QMessageBox.Information)
         box.setText("自动检测结果")
-        box.setInformativeText(
-            "若 ux_processes 为空或 admin 为 false，请点「以管理员身份重启」。\n\n"
-            + txt[:800])
-        box.setDetailedText(txt)
+        summary = (
+            f"账号：{getattr(self.sess, 'role_name', '') or '未登录'}\n"
+            f"大区：{getattr(self.catalog, 'area', '-') if self.catalog else '-'}\n"
+            f"商品：{len(self.catalog.offers) if self.catalog else 0} 个\n"
+            f"精粹：{fmt_int(self.catalog.blue_essence) if self.catalog else 0}\n\n"
+            "若 ux_processes 为空或 admin 为 false，请「以管理员身份重启」。\n"
+            "点「Show Details」可看诊断 JSON 与最近日志。")
+        box.setInformativeText(summary)
+        box.setDetailedText(txt + tail)
         b_log = box.addButton("打开日志文件夹", QMessageBox.ActionRole)
         box.addButton("关闭", QMessageBox.AcceptRole)
         box.exec()
