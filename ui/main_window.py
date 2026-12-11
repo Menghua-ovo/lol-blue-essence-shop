@@ -82,11 +82,16 @@ def _write_crash(where: str, exc: BaseException) -> None:
         root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         d = os.path.join(root, "ChromaShopHelper")
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "crash.log"), "a", encoding="utf-8") as f:
-            f.write("\n" + "=" * 60 + "\n")
-            f.write(f"[{where}] {type(exc).__name__}: {exc}\n")
-            traceback.print_exception(type(exc), exc,
-                                      exc.__traceback__, file=f)
+        for _name in ("crash.log", "crash_history.log"):
+            try:
+                with open(os.path.join(d, _name), "a",
+                          encoding="utf-8") as f:
+                    f.write("\n" + "=" * 60 + "\n")
+                    f.write(f"[{where}] {type(exc).__name__}: {exc}\n")
+                    traceback.print_exception(type(exc), exc,
+                                              exc.__traceback__, file=f)
+            except Exception:
+                pass
     except Exception:
         pass
     try:
@@ -427,6 +432,7 @@ class MainWindow(QMainWindow):
         self._open_thread: Optional[QThread] = None
         self._open_worker = None
         self._login_worker = None
+        self._buy_worker = None
         self._loading = False
 
         self._pm_cache: dict[str, QPixmap] = {}
@@ -651,11 +657,24 @@ class MainWindow(QMainWindow):
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setFixedHeight(60)
+        self.log.setFixedHeight(150)          # 原来是 60，加大方便看
         # 限制最大行数，防止长时间运行日志无限增长吃内存
         self.log.setMaximumBlockCount(2000)
         self.log.setObjectName("Log")
-        root.addWidget(self.log)
+
+        # 日志框 + 右侧「抓日志」按钮（同一行，按钮贴日志框）
+        log_row = QHBoxLayout()
+        log_row.setSpacing(8)
+        log_row.addWidget(self.log, 1)
+        self.btn_logs = QPushButton("抓日志")
+        self.btn_logs.setToolTip(
+            "打开日志文件夹（闪退后把 crash_history.log 发给作者）")
+        self.btn_logs.setFixedWidth(96)
+        self.btn_logs.setFixedHeight(34)
+        self.btn_logs.clicked.connect(self.open_logs_folder)
+        # 贴日志框右上角，不要被拉伸
+        log_row.addWidget(self.btn_logs, 0, Qt.AlignTop)
+        root.addLayout(log_row)
 
         self.setCentralWidget(central)
         sb = self.statusBar()
@@ -667,7 +686,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.7.8  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.7.9  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -924,6 +943,7 @@ class MainWindow(QMainWindow):
                 f"日志文件夹：\n\n{d}\n\n"
                 f"（可以把这个路径复制到文件资源管理器地址栏打开）")
 
+    @_safe_slot("show_diag")
     def show_diag(self):
         import json as _json
         try:
@@ -987,11 +1007,12 @@ class MainWindow(QMainWindow):
         if w is not None:
             w.stop()
             self._refresh_watch = None
+        self._graveyard: list = []
         if self._refresh_thread:
             self._refresh_thread.quit()
             self._refresh_thread.wait(1500)
             self._refresh_thread = None
-            self._refresh_worker = None
+            self._retire(self._refresh_worker)
         if not self.catalog:
             return
         gone = {o.item_key for o in self.catalog.offers if o.owned}
@@ -1014,10 +1035,11 @@ class MainWindow(QMainWindow):
             self._refresh_thread.quit()
             self._refresh_thread.wait(1500)
             self._refresh_thread = None
-            self._refresh_worker = None
+            self._retire(self._refresh_worker)
         self._log(f"刷新失败：{msg.splitlines()[0]}")
         self._log("（客户端可能没响应，稍后按 F5 重试即可，不影响已买到的）")
 
+    @_safe_slot("reload")
     def reload(self, force: bool = False):
         """刷新。已有数据时走增量刷新（快），force=True 才完整重建。"""
         if self._loading:
@@ -1097,7 +1119,7 @@ class MainWindow(QMainWindow):
             self._load_thread.quit()
             self._load_thread.wait(2000)
             self._load_thread = None
-            self._load_worker = None
+            self._retire(self._load_worker)
 
         # 加载期间有新请求（如启动时 sess=None 的首次加载）→ 用新会话重跑
         if getattr(self, "_reload_pending", False):
@@ -1243,6 +1265,7 @@ class MainWindow(QMainWindow):
             v = 0
         return (1, v, key[1:])
 
+    @_safe_slot("_rebuild")
     def _rebuild(self):
         if not self.catalog:
             return
@@ -1462,6 +1485,7 @@ class MainWindow(QMainWindow):
         self.lbl_sel.setText(txt)
         self.btn_add.setEnabled(bool(items) and not self._loading)
 
+    @_safe_slot("_select_by_budget")
     def _select_by_budget(self):
         """按当前精粹余额自动全选（便宜的优先，尽量多买）。
 
@@ -1636,6 +1660,7 @@ class MainWindow(QMainWindow):
 
     # ---------------- 购买 ----------------
     # ---------------- 购物车 ----------------
+    @_safe_slot("add_to_cart")
     def add_to_cart(self):
         """把勾选的商品放进购物车。"""
         if not self.catalog:
@@ -1683,6 +1708,25 @@ class MainWindow(QMainWindow):
         out.sort(key=lambda x: x[0].price)
         return out
 
+    @_safe_slot("_update_cart_btn")
+    def _retire(self, obj):
+        """把 worker 收进停尸房，避免在主线程析构子线程的对象。
+
+        Qt 规定：不能在 A 线程 delete 属于 B 线程的 QObject。
+        置 None 会触发析构 → 未定义行为 → 闪退。
+        这里改成长期持有（内存代价可忽略）。
+        """
+        if obj is None:
+            return
+        try:
+            g = getattr(self, "_graveyard", None)
+            if g is None:
+                g = []
+                self._graveyard = g
+            g.append(obj)
+        except Exception:
+            pass
+
     def _update_cart_btn(self):
         n = len(self.cart)
         self.btn_cart.setText(f"购物车 ({n})" if n else "购物车")
@@ -1693,6 +1737,7 @@ class MainWindow(QMainWindow):
         else:
             self.btn_cart.setToolTip("购物车是空的")
 
+    @_safe_slot("open_cart")
     def open_cart(self):
         """打开购物车面板（可增删改数量、结算）。"""
         items = self._cart_offers()
@@ -1741,6 +1786,7 @@ class MainWindow(QMainWindow):
 
         self._start_buy(final)
 
+    @_safe_slot("_start_buy")
     def _start_buy(self, items):
         """真正下单。items = [(offer, qty), ...]"""
         total = sum(o.price * q for o, q in items)
@@ -1880,6 +1926,7 @@ class MainWindow(QMainWindow):
             pass
 
     # ---------------- 开箱 ----------------
+    @_safe_slot("do_open_chests")
     def do_open_chests(self):
         """一键开启战利品里所有宝箱。"""
         if not self.lcu:
@@ -1947,7 +1994,7 @@ class MainWindow(QMainWindow):
             self._open_thread.quit()
             self._open_thread.wait(1500)
             self._open_thread = None
-            self._open_worker = None
+            self._retire(self._open_worker)
         self.btn_open.setEnabled(True)
         self.pbar.setVisible(False)
         ok = sum(1 for r in results if r.ok)
@@ -1959,6 +2006,7 @@ class MainWindow(QMainWindow):
             pass
 
     # ---------------- 登录 ----------------
+    @_safe_slot("do_login")
     def do_login(self):
         """打开**内嵌浏览器**登录道聚城。
 
@@ -1994,7 +2042,7 @@ class MainWindow(QMainWindow):
             self._login_thread.quit()
             self._login_thread.wait(1500)
             self._login_thread = None
-            self._login_worker = None
+            self._retire(self._login_worker)
         self.btn_login.setEnabled(True)
 
         if not sess:
@@ -2064,8 +2112,22 @@ def _show_about(parent):
     box.show()
 
 
+class SafeApplication(QApplication):
+    """把界面事件里的所有异常都兜住，避免进程直接消失。"""
+
+    def notify(self, receiver, event):
+        try:
+            return super().notify(receiver, event)
+        except BaseException as e:
+            try:
+                _write_crash("Qt.notify", e)
+            except Exception:
+                pass
+            return False
+
+
 def main():
-    app = QApplication(sys.argv)
+    app = SafeApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     w = MainWindow()
     w.show()
