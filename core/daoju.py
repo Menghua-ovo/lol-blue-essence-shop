@@ -363,17 +363,38 @@ class DaoJu:
             "_service": "app.role.bind_list", "type": "1", "biz": "lol",
             "_biz_code": "lol", "_output_fmt": "2", "_jsvar": "GetRoleList",
         }
+        attempts: list[dict] = [dict(p)]
+
         if self.sess.uses_openid:
             p["p_tk"] = str(calc_p_tk(self.sess.cookies.get("access_token", "")))
             p["_need_trans_gopenid"] = "1"
-            # 同 _auth：用登录 appid，不能写死
             appid = self.sess.cookies.get("appid", "")
+
+            # 顺序：微信优先登录 appid；qc 优先原硬编码（历史验证可用）
+            order = []
             if appid:
-                p["_target_appid"] = appid
-        try:
-            j = self._call(BASE_SLASH, p, timeout=15)
-        except Exception:
-            return []
+                order.append(appid)
+            order.append("wxb406849bf1dd5")
+            if self.sess.acctype != "wx":
+                order.reverse()
+
+            attempts = []
+            for aid in order:
+                q = dict(p)
+                q["_target_appid"] = aid
+                attempts.append(q)
+
+        j = {}
+        for q in attempts:
+            try:
+                r = self._call(BASE_SLASH, q, timeout=15)
+            except Exception:
+                continue
+            if str(r.get("ret")) == "0" and (r.get("data") or []):
+                j = r
+                break
+            if not j:
+                j = r
 
         if str(j.get("ret")) != "0":
             return []
