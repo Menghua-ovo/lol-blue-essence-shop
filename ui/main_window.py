@@ -45,6 +45,35 @@ FOOTER_TEXT = f"BUG反馈请联系QQ：{FEEDBACK_QQ}    本软件免费，请勿
 WIN_W, WIN_H = 1280, 720
 
 
+def _safe_slot(where: str):
+    """把槽函数的异常兜住，避免 Qt terminate 整个进程。"""
+    def deco(fn):
+        import functools
+
+        @functools.wraps(fn)
+        def wrapper(*a, **kw):
+            try:
+                return fn(*a, **kw)
+            except BaseException as e:
+                try:
+                    _write_crash(where, e)
+                except Exception:
+                    pass
+                # 尽量在界面上留个痕迹
+                for obj in a:
+                    try:
+                        if hasattr(obj, "_log"):
+                            obj._log(
+                                f"⚠ 内部错误（{where}）：{type(e).__name__}: "
+                                f"{str(e)[:120]}")
+                            break
+                    except Exception:
+                        continue
+                return None
+        return wrapper
+    return deco
+
+
 def _write_crash(where: str, exc: BaseException) -> None:
     """把工作线程里的异常写进 crash.log（同时 stdout 打一份）。"""
     import os
@@ -638,7 +667,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.7.7  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.7.8  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -918,6 +947,7 @@ class MainWindow(QMainWindow):
             self.open_logs_folder()
 
     # ---------------- 加载 ----------------
+    @_safe_slot("quick_refresh")
     def quick_refresh(self):
         """买完之后的**增量刷新**（后台线程，绝不阻塞界面）。
 
@@ -943,12 +973,14 @@ class MainWindow(QMainWindow):
         self._refresh_worker.failed.connect(self._on_refresh_fail)
         self._refresh_thread.start()
 
+    @_safe_slot("_on_refresh_slow")
     def _on_refresh_slow(self):
         """刷新超时提示。"""
         dt = time.time() - getattr(self, "_refresh_t0", time.time())
         self._log(f"  刷新较慢（已 {dt:.0f}s），仍在进行，请稍候…")
         self.statusBar().showMessage(f"正在刷新（{dt:.0f}s）…")
 
+    @_safe_slot("_on_refresh_done")
     @Slot(int)
     def _on_refresh_done(self, n):
         w = getattr(self, "_refresh_watch", None)
@@ -971,6 +1003,7 @@ class MainWindow(QMainWindow):
         dt = time.time() - getattr(self, "_refresh_t0", time.time())
         self._log(f"✓ 刷新完成（新增 {n} 项已拥有，用时 {dt:.1f}s）")
 
+    @_safe_slot("_on_refresh_fail")
     @Slot(str)
     def _on_refresh_fail(self, msg):
         w = getattr(self, "_refresh_watch", None)
@@ -1367,6 +1400,7 @@ class MainWindow(QMainWindow):
     def _load_icon_async(self, it: Offer):
         self._load_thumb(it, it.icon_path)
 
+    @_safe_slot("_on_asset")
     @Slot(str, bytes)
     def _on_asset(self, key: str, data: bytes):
         pm = QPixmap()
@@ -1552,6 +1586,7 @@ class MainWindow(QMainWindow):
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     # ---------------- 预览 ----------------
+    @_safe_slot("_on_select")
     def _on_select(self):
         nodes = self.tree.selectedItems()
         if not nodes:

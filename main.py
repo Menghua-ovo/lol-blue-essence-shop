@@ -29,12 +29,20 @@ def _log_dir() -> str:
 def _install_crash_handlers():
     d = _log_dir()
     crash_path = os.path.join(d, "crash.log")
+    # 永久副本：任何清理都不会删它，确保崩溃证据不丢
+    history_path = os.path.join(d, "crash_history.log")
 
     # 1) 段错误 / abort / 栈溢出 → 写 C 层栈
     try:
         import faulthandler
         f = open(crash_path, "a", encoding="utf-8", buffering=1)
         faulthandler.enable(file=f, all_threads=True)
+        # 再开一份永久副本
+        try:
+            fh = open(history_path, "a", encoding="utf-8", buffering=1)
+            faulthandler.enable(file=fh, all_threads=True)
+        except Exception:
+            fh = None
         # Windows 上额外捕获 Ctrl+C 之外的致命信号
         try:
             import signal
