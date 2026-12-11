@@ -27,6 +27,8 @@ class BuyResult:
     skipped: bool = False
     message: str = ""
     quantity: int = 1
+    # 道聚城说余额不足（可能是没绑角色导致的误报）
+    balance_short: bool = False
 
 
 def _is_busy(msg: str) -> bool:
@@ -38,7 +40,17 @@ def _is_busy(msg: str) -> bool:
 def _is_fatal(msg: str) -> bool:
     """明确失败，重试无用。"""
     return any(k in msg for k in ("不支持该支付方式", "不支持三级代币",
-                                  "不支持免费支付", "登录态", "余额不足"))
+                                  "不支持免费支付", "登录态"))
+
+
+def _is_balance(msg: str) -> bool:
+    """道聚城说余额不足。
+
+    注意：没绑定角色时道聚城也会报这个，所以不能当成真没钱，
+    要先用客户端试一下。
+    """
+    return ("余额不足" in msg or "余额不够" in msg
+            or "-61374" in msg or "-9904" in msg)
 
 
 def _is_owned(msg: str) -> bool:
@@ -83,7 +95,7 @@ def _try_lcu_fallback(lcu, offer, quantity: int, why: str):
 
 def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
             dry_run: bool = False, retries: int = 5,
-            lcu=None) -> BuyResult:
+            lcu=None, dao_dead: bool = False) -> BuyResult:
     """买一个商品。
 
     按 offer.source 分流：
@@ -109,6 +121,12 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
         except Exception as e:
             return BuyResult(offer, False, False,
                              f"{type(e).__name__}: {str(e)[:80]}", quantity)
+
+    # ---- 熔断：道聚城已确认余额不足，本批不再试它 ----
+    if dao_dead and getattr(offer, "fallback_item", None) is not None:
+        fb = _try_lcu_fallback(lcu, offer, quantity, "道聚城余额不足")
+        if fb is not None:
+            return fb
 
     # ---- 道聚城没角色 → 优先用客户端（客户端不需要 roleid）----
     no_role = not (dao is not None
@@ -149,8 +167,15 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
             # 道聚城这条路走不通 → 试试客户端保底
             fb = _try_lcu_fallback(lcu, offer, quantity, msg)
             if fb is not None:
+                fb.balance_short = _is_balance(msg)
                 return fb
-            return BuyResult(offer, False, False, msg, quantity)
+            # 没绑角色时道聚城会误报余额不足，给用户说明白
+            show = msg
+            if _is_balance(msg) and no_role:
+                show = ("道聚城报「余额不足」（该账号未绑定角色，属误报）"
+                        "；客户端也未能买到")
+            return BuyResult(offer, False, False, show, quantity,
+                             balance_short=_is_balance(msg))
         except Exception as e:
             last = f"{type(e).__name__}: {e}"
             if attempt < retries - 1:
@@ -183,6 +208,8 @@ def buy_many(
     lcu_holder = {"lcu": lcu}
     lcu_done = 0
     balance = None
+    dao_dead = False          # 道聚城余额不足熔断
+    short_streak = 0
 
     def note(m):
         if on_reconnect:
@@ -218,7 +245,16 @@ def buy_many(
 
         q = int(getattr(o, "cart_qty", quantity) or 1)
         res = buy_one(dao, o, quantity=q, dry_run=dry_run,
-                      lcu=lcu_holder.get("lcu"))
+                      lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
+
+        # 余额不足熔断：连续 3 次就认定道聚城这条通道废了
+        if getattr(res, "balance_short", False):
+            short_streak += 1
+            if short_streak >= 3 and not dao_dead:
+                dao_dead = True
+                note("道聚城连续报余额不足，本批改为只用客户端购买")
+        else:
+            short_streak = 0
 
         # LCU 断连：等恢复后重试一次
         if (src == "lcu" and not res.ok
@@ -229,7 +265,7 @@ def buy_many(
                 from .purchase import wait_client_back
                 if wait_client_back(lcu_holder, 40.0):
                     note("已恢复，重试")
-                    res = buy_one(dao, o, quantity=int(getattr(o, "cart_qty", 1) or 1), lcu=lcu_holder.get("lcu"))
+                    res = buy_one(dao, o, quantity=int(getattr(o, "cart_qty", 1) or 1), lcu=lcu_holder.get("lcu"), dao_dead=dao_dead)
             except Exception:
                 pass
 
