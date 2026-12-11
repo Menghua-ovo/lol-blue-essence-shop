@@ -16,7 +16,7 @@ from typing import Optional
 
 from PySide6.QtCore import QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QVBoxLayout,
                                QWidget)
 
@@ -197,13 +197,8 @@ class BindCheckWorker(QThread):
                     diag = f"端口={self.port}"
                 self.done.emit(False, "读取失败", diag)
                 return
-            try:
-                cookies = cdp.all_cookies()
-            finally:
-                try:
-                    cdp.close()
-                except Exception:
-                    pass
+            cookies = cdp.all_cookies()
+            cdp2 = cdp          # 保留连接，后面读页面用
 
             if not cookies.get("openid") and not cookies.get("uin"):
                 self.done.emit(False, "未登录", "页面还没登录")
@@ -214,6 +209,21 @@ class BindCheckWorker(QThread):
                 "; ".join(f"{k}={v}" for k, v in cookies.items()))
             roles = _dj.DaoJu(sess).list_roles()
             if not roles:
+                # 微信账号接口常返回空 → 从页面读
+                try:
+                    pj = json.loads(
+                        cdp2.eval_js(login_mod._JS_ROLE_FROM_PAGE,
+                                     timeout=15) or "{}")
+                except Exception:
+                    pj = {}
+                nm = (pj.get("roleName") or "").strip()
+                sv = (pj.get("areaName") or "").strip()
+                if nm or sv:
+                    self.done.emit(
+                        True,
+                        f"已绑定 1 个角色（{sv}·{nm}）",
+                        "来自页面读取（微信账号接口不返回角色，属正常）")
+                    return
                 self.done.emit(
                     True, "★ 未绑定角色",
                     "点页面左侧「切换」绑定大区和角色")
@@ -233,6 +243,10 @@ class BindCheckWorker(QThread):
                     from core.market import area_name
                     sv = area_name(ar)
                 parts.append(f"{sv}·{nm}" if sv or nm else "?")
+            try:
+                cdp2.close()
+            except Exception:
+                pass
             self.done.emit(
                 True, f"已绑定 {len(roles)} 个角色（" + "、".join(parts) + "）",
                 "")
@@ -246,9 +260,10 @@ class CaptureWorker(QThread):
     finished_session = Signal(object)
     notice = Signal(str)
 
-    def __init__(self, port: int, parent=None):
+    def __init__(self, port: int, parent=None, area: str = ""):
         super().__init__(parent)
         self.port = port
+        self.area = area
 
     def run(self):
         cdp = None
@@ -307,6 +322,37 @@ class CaptureWorker(QThread):
                     pass
                 time.sleep(1.5)
 
+
+            # 微信账号：接口常返回空，改从页面读
+            if not got:
+                try:
+                    pj = json.loads(
+                        cdp.eval_js(login_mod._JS_ROLE_FROM_PAGE,
+                                    timeout=15) or "{}")
+                    nm = (pj.get("roleName") or "").strip()
+                    sv = (pj.get("areaName") or "").strip()
+                    aid = (pj.get("areaID") or "").strip()
+                    rc = (pj.get("roleCode") or "").strip()
+                    if nm or sv:
+                        if nm:
+                            sess.role_name = nm
+                        if sv:
+                            sess.server_name = sv
+                        if rc:
+                            sess.role_id = rc
+                        if aid:
+                            sess.area = aid
+                        elif not sess.area and sv:
+                            from core.market import area_id_from_name
+                            sess.area = area_id_from_name(sv) or sess.area
+                        got = True
+                        self.notice.emit(
+                            f"已从页面读取角色：{sv} · {nm}"
+                            if sv or nm else "已从页面读取角色信息")
+                except Exception:
+                    pass
+            if not sess.area and self.area:
+                sess.area = str(self.area)
             if got:
                 self.notice.emit(f"已读取角色：{sess.role_name}")
             else:
@@ -363,6 +409,25 @@ class LoginDialog(QDialog):
         self.lbl_status.setStyleSheet(f"color:{C_TEXT2};font-size:12.5px;")
         bar.addWidget(self.lbl_status)
         bar.addStretch(1)
+
+        self._lbl_area = QLabel("大区：")
+        self._lbl_area.setStyleSheet("color:#8a919f;font-size:12.5px;")
+        bar.addWidget(self._lbl_area)
+        self.cmb_area = QComboBox()
+        self.cmb_area.setMinimumWidth(132)
+        self.cmb_area.setStyleSheet(
+            "QComboBox{background:#fff;border:1px solid #e3e5e8;"
+            "border-radius:8px;padding:5px 8px;font-size:12.5px;}")
+        try:
+            from core.market import AREAS
+            for aid, nm in sorted(AREAS.items()):
+                self.cmb_area.addItem(nm, str(aid))
+        except Exception:
+            pass
+        self.cmb_area.setToolTip(
+            "你所在的游戏大区。会自动从道聚城页面识别；"
+            "识别不到就手动选。买炫彩必须选对。")
+        bar.addWidget(self.cmb_area)
 
         self.lbl_bind = QLabel("绑定状态：检测中…")
         self.lbl_bind.setStyleSheet("color:#8a919f;font-size:12.5px;")
@@ -608,6 +673,18 @@ class LoginDialog(QDialog):
         else:
             self.lbl_bind.setStyleSheet("color:#12b76a;font-size:12.5px;")
             self.lbl_status.setText("已绑定角色，点「我已登录，抓取」即可")
+            # 同步大区下拉
+            try:
+                m = __import__("re").search(r"（([^·（）]+)·", text)
+                if m:
+                    from core.market import area_id_from_name
+                    aid = area_id_from_name(m.group(1))
+                    if aid:
+                        idx = self.cmb_area.findData(aid)
+                        if idx >= 0:
+                            self.cmb_area.setCurrentIndex(idx)
+            except Exception:
+                pass
 
     def _manual_capture(self):
         """手动抓取 Cookie + 角色。"""
@@ -618,7 +695,9 @@ class LoginDialog(QDialog):
             return
         self.btn_capture.setEnabled(False)
         self.btn_capture.setText("读取中…")
-        self._cap_thread = CaptureWorker(self.browser.port, self)
+        self._cap_thread = CaptureWorker(
+            self.browser.port, self,
+            area=str(self.cmb_area.currentData() or ""))
         self._cap_thread.notice.connect(self._on_status)
         self._cap_thread.finished_session.connect(self._on_capture_done)
         self._cap_thread.start()

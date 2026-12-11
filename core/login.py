@@ -352,6 +352,53 @@ class _CDP:
 
 # 在页面里调 role.bind_list（借浏览器绕过风控）
 # 注意：cookie 值由 Python 侧注入（HttpOnly 的在页面 JS 里读不到）
+_JS_ROLE_FROM_PAGE = r"""
+(() => {
+  const out = {source: '', roleName: '', areaName: '', areaID: '', roleCode: ''};
+  const txt = (id) => {
+    const e = document.getElementById(id);
+    return e ? (e.innerText || '').trim() : '';
+  };
+  const isNum = (v) => /^\d+$/.test(String(v || '').trim());
+
+  // 1) 页面全局对象（最准，含 roleCode）
+  const pick = (b) => {
+    if (!b || typeof b !== 'object') return false;
+    const rc = b.roleCode || b.rolecode || '';
+    const rn = b.roleName || b.rolename || '';
+    if (!rc && !rn) return false;
+    out.source = 'global';
+    out.roleCode = String(rc || '');
+    out.roleName = String(rn || '');
+    out.areaName = String(b.areaName || b.areaname || b.serverName || '');
+    const aid = b.areaID || b.areaid || '';
+    out.areaID = isNum(aid) ? String(aid) : '';
+    if (!out.areaName && !isNum(aid) && aid) out.areaName = String(aid);
+    return true;
+  };
+  try { if (pick(window.bindRoleInfo)) return JSON.stringify(out); } catch (e) {}
+  try {
+    for (const k of Object.keys(window)) {
+      let v;
+      try { v = window[k]; } catch (e) { continue; }
+      if (v && typeof v === 'object' && !Array.isArray(v) && pick(v)) {
+        return JSON.stringify(out);
+      }
+    }
+  } catch (e) {}
+
+  // 2) DOM 兜底（真实页面结构）
+  out.source = 'dom';
+  out.roleName = txt('role-binded-rolename');
+  const a = txt('role-binded-area');
+  const sv = txt('role-binded-server');
+  out.areaName = sv || a;
+  out.areaID = isNum(a) ? a : (isNum(sv) ? sv : '');
+  return JSON.stringify(out);
+})()
+"""
+
+
 _JS_ROLE_TMPL = r"""
 (() => {
   return new Promise((resolve) => {

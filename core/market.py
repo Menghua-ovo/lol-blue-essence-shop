@@ -224,6 +224,23 @@ def area_name(area: str) -> str:
         return f"大区{area}"
 
 
+def area_id_from_name(name: str) -> str:
+    """从大区名反查 areaID（页面只给名字，如「艾欧尼亚电信」）。"""
+    n = (name or "").strip()
+    for suf in ("电信", "网通", "联通", "移动", "专区", "一区", "二区"):
+        n = n.replace(suf, "")
+    n = n.strip()
+    if not n:
+        return ""
+    for k, v in AREAS.items():
+        if v == n:
+            return str(k)
+    for k, v in AREAS.items():
+        if v in n or n in v:
+            return str(k)
+    return ""
+
+
 def find_area(dao: DaoJu, max_area: int = 20,
               prefer: str = "") -> str:
     """确定大区。
@@ -291,7 +308,7 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
         except Exception:
             goods = []
 
-    # 已拥有清单（道聚城精确）
+    # 已拥有清单（道聚城 UUID + 客户端库存，双来源）
     owned_uuid_set: set = set()
     if dao is not None:
         try:
@@ -301,12 +318,28 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
         except Exception:
             owned_uuid_set = set()
 
+    # 微信账号的道聚城清单常为空，改用客户端库存兜底
+    lcu_owned: set[int] = set()
+    if include_lcu and lcu is not None:
+        for _t in ("CHAMPION_SKIN", "CHAMPION", "WARD_SKIN", "EMOTE",
+                   "STATSTONE", "SKIN_BORDER"):
+            try:
+                lcu_owned |= lcu.inventory_ids(_t)
+            except Exception:
+                pass
+        if lcu_owned:
+            tick(f"客户端库存 {len(lcu_owned)} 项")
+
     tick("整理商城商品")
     for g in goods:
         if g.price <= 0:
             continue
         gcat = classify(g)
-        owned = bool(g.uuid and g.uuid in owned_uuid_set) if owned_uuid_set else False
+        owned = bool(g.uuid and g.uuid in owned_uuid_set)
+        if not owned and lcu_owned:
+            _iid = str(getattr(g, "item_id", "") or "")
+            if _iid.isdigit() and int(_iid) in lcu_owned:
+                owned = True
         o = Offer(
             goods=g, source="daoju", name=g.name, price=g.price,
             category=gcat, pic=g.pic, item_id=g.item_id,
@@ -513,23 +546,42 @@ def refresh_owned(m: Market, lcu: Optional[LCU] = None,
         return 0
     changed = 0
 
-    # ---------- 道聚城商品：用 owned_uuids 精确刷新 ----------
+    # ---------- 客户端库存（最可靠，买完立即生效）----------
+    lcu_owned: set[int] = set()
+    if lcu is not None:
+        for t in ("CHAMPION_SKIN", "CHAMPION", "WARD_SKIN", "EMOTE",
+                  "STATSTONE", "SKIN_BORDER"):
+            try:
+                lcu_owned |= lcu.inventory_ids(t)
+            except Exception:
+                pass
+
+    # ---------- 道聚城商品：UUID + 客户端库存 双来源 ----------
     if dao is not None:
+        uuids: set = set()
         try:
-            uuids = dao.owned_uuids()
-            if uuids:
-                for o in m.offers:
-                    if o.source != "daoju" or o.goods is None:
-                        continue
-                    uid = getattr(o.goods, "uuid", "")
-                    if not uid:
-                        continue
-                    was = o.owned
-                    o.owned = uid in uuids
-                    if o.owned and not was:
-                        changed += 1
+            uuids = dao.owned_uuids() or set()
         except Exception:
-            pass
+            uuids = set()
+
+        if uuids or lcu_owned:
+            for o in m.offers:
+                if o.source != "daoju" or o.goods is None:
+                    continue
+                uid = (getattr(o.goods, "uuid", "") or "").lower()
+                iid = str(getattr(o.goods, "item_id", "") or "")
+                hit = False
+                if uid and uuids and uid in uuids:
+                    hit = True
+                if not hit and lcu_owned and iid.isdigit():
+                    if int(iid) in lcu_owned:
+                        hit = True
+                if not hit:
+                    continue
+                was = o.owned
+                o.owned = True
+                if not was:
+                    changed += 1
 
     if lcu is None:
         return changed

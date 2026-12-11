@@ -321,10 +321,13 @@ class DaoJu:
             # p_tk：openid 体系都要（微信尤其需要）
             if at:
                 d["p_tk"] = str(calc_p_tk(at))
-            # 微信账号需要 gopenid 转换，否则服务端认不出角色
+            # gopenid 转换参数。
+            # 注意：_target_appid 必须用「登录时的 appid」，
+            # 写死成 wxb406849bf1dd5 会让微信账号报 -997201「系统繁忙」。
             if acc == "wx":
                 d["_need_trans_gopenid"] = "1"
-                d["_target_appid"] = "wxb406849bf1dd5"
+                if d["appid"]:
+                    d["_target_appid"] = d["appid"]
         return d
 
     def _cookie_hdr(self) -> dict:
@@ -363,7 +366,10 @@ class DaoJu:
         if self.sess.uses_openid:
             p["p_tk"] = str(calc_p_tk(self.sess.cookies.get("access_token", "")))
             p["_need_trans_gopenid"] = "1"
-            p["_target_appid"] = "wxb406849bf1dd5"
+            # 同 _auth：用登录 appid，不能写死
+            appid = self.sess.cookies.get("appid", "")
+            if appid:
+                p["_target_appid"] = appid
         try:
             j = self._call(BASE_SLASH, p, timeout=15)
         except Exception:
