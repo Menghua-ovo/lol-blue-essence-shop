@@ -305,6 +305,7 @@ class RefreshWorker(QObject):
 
     finished = Signal(int)      # 新增已拥有数量
     failed = Signal(str)
+    relinked = Signal(object)   # 重新发现的 LCU 连接（可能为 None）
 
     def __init__(self, catalog, lcu, dao=None):
         super().__init__()
@@ -314,8 +315,23 @@ class RefreshWorker(QObject):
 
     @Slot()
     def run(self):
+        # 先重新发现客户端连接（客户端可能重登过，旧端口已失效）
+        lcu = self.lcu
         try:
-            n = market_mod.refresh_owned(self.catalog, self.lcu, self.dao)
+            from core.lcu import LCU as _L
+            cand = _L(wait=4)
+            if cand.ping(timeout=5):
+                if cand is not lcu:
+                    try:
+                        self.relinked.emit(cand)
+                    except Exception:
+                        pass
+                lcu = cand
+        except Exception:
+            pass
+
+        try:
+            n = market_mod.refresh_owned(self.catalog, lcu, self.dao)
         except BaseException as e:
             try:
                 _write_crash("RefreshWorker.run", e)
@@ -683,7 +699,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.8.3  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.8.5  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -1017,9 +1033,20 @@ class MainWindow(QMainWindow):
         self._refresh_thread.started.connect(self._refresh_worker.run)
         self._refresh_worker.finished.connect(self._on_refresh_done)
         self._refresh_worker.failed.connect(self._on_refresh_fail)
+        self._refresh_worker.relinked.connect(self._on_relinked)
         self._refresh_thread.start()
 
     @_safe_slot("_on_refresh_slow")
+    @Slot(object)
+    def _on_relinked(self, new_lcu):
+        """客户端重连成功，换掉旧的失效连接。"""
+        try:
+            if new_lcu is not None:
+                self.lcu = new_lcu
+                self._log("已重新连接游戏客户端")
+        except Exception:
+            pass
+
     def _on_refresh_slow(self):
         """刷新超时提示。"""
         dt = time.time() - getattr(self, "_refresh_t0", time.time())

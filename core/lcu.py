@@ -289,37 +289,58 @@ def discover_wait(timeout: float = 20.0) -> Connection:
     raise err if err else ClientNotFound("未找到客户端")
 
 
-def restart_ux() -> bool:
-    """软重启 LeagueClientUx.exe（不重开整个客户端，只是让 UI/LCU 进程重启）。
+MIN_UX_AGE = 90.0          # Ux 运行不足这么多秒 → 一律不动
 
-    LCU 长时间批量下单后 HTTP 服务可能僵死（端口还在监听但不响应），
-    唯一可靠的恢复办法就是重启 Ux 进程——客户端会自动把它拉起来。
+
+def restart_ux(force: bool = False) -> bool:
+    """软重启 LeagueClientUx.exe（谨慎模式）。
+
+    安全规则（缺一不可）：
+        1. force=False 时，先探测 LCU 能否应答 —— 能应答就返回 False（不杀）
+        2. 只处理运行超过 MIN_UX_AGE 秒的 Ux —— 刚登录/刚重启的不碰
+        3. 只在「确实探测不到应答」时才杀
+
+    返回 True 表示真的执行了重启。
     """
     try:
         import psutil
     except ImportError:
         return False
 
-    # 先找 Ux 和它的父进程（LeagueClient.exe，关掉它 Ux 会跟着退出）
+    # ---- 保护 1：客户端能正常应答，就绝不动它 ----
+    if not force:
+        try:
+            c = discover()
+            probe = LCU(c)
+            if probe.ping(timeout=5):
+                return False          # 健康，不需要重启
+        except Exception:
+            pass                      # 探测不到，继续往下判断
+
+    # ---- 收集 Ux 进程 + 年龄 ----
+    now = time.time()
     ux_pids = []
-    parent_map = {}
-    for p in psutil.process_iter(["pid", "name", "ppid"]):
+    for p in psutil.process_iter(["pid", "name", "create_time"]):
         try:
             nm = (p.info.get("name") or "").lower()
-            if nm == "leagueclientux.exe":
-                ux_pids.append(p.info["pid"])
-                parent_map[p.info["pid"]] = p.info.get("ppid")
+            if nm != "leagueclientux.exe":
+                continue
+            p.create_time()
+            age = now - float(p.info.get("create_time") or now)
+            # ---- 保护 2：刚启动的不动 ----
+            if age < MIN_UX_AGE:
+                continue
+            ux_pids.append((p.info["pid"], age))
         except Exception:
             continue
 
     if not ux_pids:
-        return False
+        return False                  # 只有新进程 → 不杀，交还上层等待
 
     killed = []
-    for pid in ux_pids:
+    for pid, age in ux_pids:
         try:
-            proc = psutil.Process(pid)
-            proc.kill()
+            psutil.Process(pid).kill()
             killed.append(pid)
         except Exception:
             try:
@@ -328,11 +349,7 @@ def restart_ux() -> bool:
             except Exception:
                 continue
 
-    if not killed:
-        return False
-
-    # 客户端检测到 Ux 退出后会自动重启它（约 5~15 秒）
-    return True
+    return bool(killed)
 
 
 def wait_ux_back(timeout: float = 90.0) -> bool:

@@ -264,6 +264,34 @@ def find_area(dao: DaoJu, max_area: int = 20,
     return best[0]
 
 
+def _dedupe_offers(offers: list) -> list:
+    """最后兜底：同一 item_id / 同归一化名字只留一条，优先道聚城。"""
+    out: list = []
+    seen_id: dict = {}
+    seen_nm: dict = {}
+    for o in offers:
+        iid = str(getattr(o, "item_id", "") or "")
+        nn = _norm_name(getattr(o, "name", ""))
+        keep = True
+        if iid and iid in seen_id:
+            prev = seen_id[iid]
+            # 已有道聚城那条就不加；否则替换
+            if getattr(prev, "source", "") == "daoju":
+                keep = False
+        if keep and nn and nn in seen_nm:
+            prev = seen_nm[nn]
+            if getattr(prev, "source", "") == "daoju":
+                keep = False
+        if not keep:
+            continue
+        out.append(o)
+        if iid:
+            seen_id[iid] = o
+        if nn:
+            seen_nm[nn] = o
+    return out
+
+
 def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
           include_lcu: bool = True) -> Market:
     """构建市场：**道聚城为主，LCU 补充**。
@@ -380,17 +408,31 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
             if not m.blue_essence:
                 m.blue_essence = cat.blue_essence
 
-            # 先建「名字 → LCU 商品」索引，用于给道聚城商品挂保底
+            # 建索引用于挂保底 + 去重（三种键：原名 / 归一化名 / item_id）
             lcu_by_name: dict = {}
+            lcu_by_key: dict = {}
             for it in cat.items:
-                if it.be_buyable and it.name not in lcu_by_name:
+                if not it.be_buyable:
+                    continue
+                if it.name not in lcu_by_name:
                     lcu_by_name[it.name] = it
+                nn = _norm_name(it.name)
+                if nn and nn not in lcu_by_key:
+                    lcu_by_key[nn] = it
+                iid = str(getattr(it, "item_id", "") or "")
+                if iid and ("id:" + iid) not in lcu_by_key:
+                    lcu_by_key["id:" + iid] = it
             if lcu_by_name:
                 n_fb = 0
                 for o in offers:
                     if o.source != "daoju" or o.fallback_item is not None:
                         continue
-                    it = lcu_by_name.get(o.name)
+                    it = (lcu_by_name.get(o.name)
+                          or lcu_by_key.get(_norm_name(o.name)))
+                    if it is None:
+                        _oid = str(getattr(o, "item_id", "") or "")
+                        if _oid:
+                            it = lcu_by_key.get("id:" + _oid)
                     if it is not None:
                         o.fallback_item = it
                         # 客户端数据比道聚城准（尤其账号没绑角色时）
@@ -400,12 +442,24 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
                 if n_fb:
                     tick(f"挂载客户端保底 {n_fb} 个")
 
-            have = {o.name for o in offers}
+            have_ids = {str(getattr(o, "item_id", "") or "")
+                        for o in offers}
+            have_ids.discard("")
+            have_norm = {_norm_name(o.name) for o in offers}
+            have_norm.discard("")
             tick("补充客户端独有商品")
             for it in cat.items:
                 if not it.be_buyable:
                     continue
-                if it.name in have:
+                # ① item_id 相同 → 已有（道聚城那条，保留它）
+                _iid = str(getattr(it, "item_id", "") or "")
+                if _iid and _iid in have_ids:
+                    continue
+                # ② 归一化名字相同 → 已有
+                _nn = _norm_name(it.name)
+                if _nn and _nn in have_norm:
+                    continue
+                if it.name in {o.name for o in offers[-30:]}:
                     continue
                 cname = it.category if it.category in CATEGORY_ORDER else CAT_OTHER
                 offers.append(Offer(
@@ -510,6 +564,12 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
     if not m.summoner_name and dao is not None and dao.sess.role_name:
         m.summoner_name = dao.sess.role_name
 
+    # 兜底去重：同一 item_id / 归一化名字只保留一条（优先道聚城）
+    _before = len(offers)
+    offers = _dedupe_offers(offers)
+    if len(offers) != _before:
+        tick(f"去重 {_before - len(offers)} 条")
+
     tick("排序")
     offers.sort(key=lambda x: (CATEGORY_ORDER.index(x.category)
                                if x.category in CATEGORY_ORDER else 99,
@@ -533,6 +593,16 @@ def _load_builtin_goods() -> list[Goods]:
     with gzip.open(p, "rb") as f:
         raw = f.read().decode("utf-8", "ignore")
     return parse_goodsfile(raw)
+
+
+_NAME_STRIP = " \t-_·．.（）()［］[]【】:：,，。!！?？\"'“”‘’"
+
+def _norm_name(n: str) -> str:
+    """把商品名归一化，用于跨来源去重。"""
+    t = (n or "").strip().lower()
+    for ch in _NAME_STRIP:
+        t = t.replace(ch, "")
+    return t
 
 
 def _lcu_owned_ids(lcu, need: bool = True,

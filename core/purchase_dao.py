@@ -206,21 +206,46 @@ def _safe_wallet(lcu, timeout: float = 6.0):
 
 
 def _restart_client(lcu_holder: dict, note, reason: str = "") -> bool:
-    """重启客户端界面，等它就绪。返回是否成功。"""
+    """恢复客户端连接。**优先重连，绝不轻易杀进程。**
+
+    顺序：
+        1. 重新发现 LCU（客户端重登后端口/token 会变）→ 能 ping 通就用它
+        2. 还不通 → 调 restart_ux()（它内部有健康检查 + 90 秒年龄保护）
+        3. 等 Ux 回来
+    """
+    # ---------- 1. 先尝试重新连接（不杀任何进程）----------
+    try:
+        from .lcu import LCU as _L
+        try:
+            probe = _L(wait=6)
+            if probe.ping(timeout=6):
+                lcu_holder["lcu"] = probe
+                note("已重新连上客户端（无需重启）")
+                return True
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    # ---------- 2. 确实连不上，才考虑重启（内部有保护）----------
     try:
         from .lcu import restart_ux, wait_ux_back
         if reason:
-            note(f"{reason}，重启客户端…")
+            note(f"{reason}，尝试重启客户端界面…")
         else:
-            note("重启客户端界面…")
-        if restart_ux() and wait_ux_back(90):
+            note("尝试重启客户端界面…")
+        did = restart_ux()
+        if not did:
+            # 没有可安全重启的进程（比如刚登录的），只等它自己好
+            note("客户端可能是刚启动的，先不动它，等待恢复…")
+        if wait_ux_back(60):
             from .lcu import LCU as _L
             lcu_holder["lcu"] = _L()
             note("客户端已恢复")
             return True
-        note("客户端重启未成功")
+        note("客户端仍未就绪")
     except Exception as e:
-        note(f"重启客户端失败：{type(e).__name__}")
+        note(f"恢复客户端失败：{type(e).__name__}")
     return False
 
 
