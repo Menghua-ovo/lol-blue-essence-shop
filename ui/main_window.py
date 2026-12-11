@@ -638,7 +638,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.7.6  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.7.7  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -930,6 +930,11 @@ class MainWindow(QMainWindow):
 
         self._refresh_t0 = time.time()
         self._log("正在刷新拥有状态…")
+        # 看门狗：超过 15 秒还在跑就提示一次，避免用户以为卡死
+        self._refresh_watch = QTimer(self)
+        self._refresh_watch.setInterval(15000)
+        self._refresh_watch.timeout.connect(self._on_refresh_slow)
+        self._refresh_watch.start()
         self._refresh_thread = QThread(self)
         self._refresh_worker = RefreshWorker(self.catalog, self.lcu, self.dao)
         self._refresh_worker.moveToThread(self._refresh_thread)
@@ -938,8 +943,18 @@ class MainWindow(QMainWindow):
         self._refresh_worker.failed.connect(self._on_refresh_fail)
         self._refresh_thread.start()
 
+    def _on_refresh_slow(self):
+        """刷新超时提示。"""
+        dt = time.time() - getattr(self, "_refresh_t0", time.time())
+        self._log(f"  刷新较慢（已 {dt:.0f}s），仍在进行，请稍候…")
+        self.statusBar().showMessage(f"正在刷新（{dt:.0f}s）…")
+
     @Slot(int)
     def _on_refresh_done(self, n):
+        w = getattr(self, "_refresh_watch", None)
+        if w is not None:
+            w.stop()
+            self._refresh_watch = None
         if self._refresh_thread:
             self._refresh_thread.quit()
             self._refresh_thread.wait(1500)
@@ -958,6 +973,10 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _on_refresh_fail(self, msg):
+        w = getattr(self, "_refresh_watch", None)
+        if w is not None:
+            w.stop()
+            self._refresh_watch = None
         if self._refresh_thread:
             self._refresh_thread.quit()
             self._refresh_thread.wait(1500)

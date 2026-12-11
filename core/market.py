@@ -318,17 +318,17 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
         except Exception:
             owned_uuid_set = set()
 
-    # 微信账号的道聚城清单常为空，改用客户端库存兜底
+    # 微信账号的道聚城清单常为空，才需要客户端库存兜底。
+    # QQ 账号 owned_uuids 通常有几千条，没必要再查 LCU（省 1~2 分钟）。
     lcu_owned: set[int] = set()
-    if include_lcu and lcu is not None:
-        for _t in ("CHAMPION_SKIN", "CHAMPION", "WARD_SKIN", "EMOTE",
-                   "STATSTONE", "SKIN_BORDER"):
-            try:
-                lcu_owned |= lcu.inventory_ids(_t)
-            except Exception:
-                pass
+    need_lcu_inv = include_lcu and lcu is not None and len(owned_uuid_set) < 100
+    if need_lcu_inv:
+        tick("读取客户端库存")
+        lcu_owned = _lcu_owned_ids(lcu, need=True, timeout=12.0)
         if lcu_owned:
             tick(f"客户端库存 {len(lcu_owned)} 项")
+    elif include_lcu and lcu is not None:
+        tick(f"道聚城清单已有 {len(owned_uuid_set)} 项，跳过客户端库存查询")
 
     tick("整理商城商品")
     for g in goods:
@@ -535,6 +535,39 @@ def _load_builtin_goods() -> list[Goods]:
     return parse_goodsfile(raw)
 
 
+def _lcu_owned_ids(lcu, need: bool = True,
+                   timeout: float = 12.0) -> set:
+    """取客户端已拥有 itemId 集合。
+
+    快速失败：任一类型出错就停止，避免连续超时拖死刷新。
+    need=False 时直接返回空集合（不需要就别查）。
+    """
+    if lcu is None or not need:
+        return set()
+    out: set = set()
+    types = ("CHAMPION_SKIN", "CHAMPION", "WARD_SKIN",
+             "EMOTE", "STATSTONE", "SKIN_BORDER")
+    for t in types:
+        try:
+            data = lcu.get(
+                "/lol-inventory/v1/inventory?inventoryTypes="
+                + __import__("urllib.parse", fromlist=["quote"]).quote(
+                    '["' + t + '"]', safe=""),
+                timeout=timeout) or []
+        except Exception:
+            # LCU 不健康 → 后面的都别问了
+            break
+        if not isinstance(data, list):
+            break
+        for x in data:
+            if isinstance(x, dict) and x.get("owned"):
+                try:
+                    out.add(int(x.get("itemId")))
+                except (TypeError, ValueError):
+                    pass
+    return out
+
+
 def refresh_owned(m: Market, lcu: Optional[LCU] = None,
                   dao=None) -> int:
     """**增量刷新**：只重查「已拥有」状态和余额，不重建商品列表。
@@ -546,23 +579,17 @@ def refresh_owned(m: Market, lcu: Optional[LCU] = None,
         return 0
     changed = 0
 
-    # ---------- 客户端库存（最可靠，买完立即生效）----------
-    lcu_owned: set[int] = set()
-    if lcu is not None:
-        for t in ("CHAMPION_SKIN", "CHAMPION", "WARD_SKIN", "EMOTE",
-                  "STATSTONE", "SKIN_BORDER"):
-            try:
-                lcu_owned |= lcu.inventory_ids(t)
-            except Exception:
-                pass
-
-    # ---------- 道聚城商品：UUID + 客户端库存 双来源 ----------
+    # ---------- 道聚城清单优先（快）----------
     if dao is not None:
         uuids: set = set()
         try:
             uuids = dao.owned_uuids() or set()
         except Exception:
             uuids = set()
+
+        # 道聚城清单不够用时才查客户端库存（微信账号场景）。
+        # 买完一批后 LCU 常常僵死，查询会很慢，所以能省就省。
+        lcu_owned = _lcu_owned_ids(lcu, need=(len(uuids) < 100), timeout=12.0)
 
         if uuids or lcu_owned:
             for o in m.offers:
