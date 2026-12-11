@@ -46,6 +46,8 @@ class Offer:
     item_id: str = ""
     buy_limit: int = 0
     owned: Optional[bool] = None
+    # 道聚城商品对应的客户端商品（道聚城失败时用它保底购买）
+    fallback_item: object = None
     note: str = ""
     colors: tuple[str, ...] = ()
 
@@ -98,23 +100,24 @@ class Offer:
             return False
         if not self.be_buyable:
             return False
-        if self.category == CAT_CHROMA:
+        # 只有「客户端来源」才受原皮肤/英雄限制
+        # 道聚城渠道不校验原皮肤，所以不做这个判断
+        if self.source == "lcu":
             it = self.lcu_item
-            if it is not None:
+            if self.category == CAT_CHROMA and it is not None:
                 if getattr(it, "champion_owned", None) is False:
                     return False
                 if getattr(it, "skin_owned", None) is False:
                     return False
-        elif self.category == CAT_CHAMPION:
-            it = self.lcu_item
-            if it is not None and getattr(it, "champion_owned", None) is True:
-                return False
+            elif self.category == CAT_CHAMPION and it is not None:
+                if getattr(it, "champion_owned", None) is True:
+                    return False
         return True
 
     @property
     def lack_hint(self) -> str:
-        """前置条件提示。"""
-        if self.category != CAT_CHROMA:
+        """前置条件提示（只对客户端来源有意义）。"""
+        if self.category != CAT_CHROMA or self.source != "lcu":
             return ""
         it = self.lcu_item
         if it is None:
@@ -318,6 +321,26 @@ def build(dao: Optional[DaoJu], lcu: Optional[LCU] = None, *, progress=None,
                 m.summoner_name = cat.summoner_name
             if not m.blue_essence:
                 m.blue_essence = cat.blue_essence
+
+            # 先建「名字 → LCU 商品」索引，用于给道聚城商品挂保底
+            lcu_by_name: dict = {}
+            for it in cat.items:
+                if it.be_buyable and it.name not in lcu_by_name:
+                    lcu_by_name[it.name] = it
+            if lcu_by_name:
+                n_fb = 0
+                for o in offers:
+                    if o.source != "daoju" or o.fallback_item is not None:
+                        continue
+                    it = lcu_by_name.get(o.name)
+                    if it is not None:
+                        o.fallback_item = it
+                        # 客户端数据比道聚城准（尤其账号没绑角色时）
+                        if getattr(it, "owned", None) is True:
+                            o.owned = True
+                        n_fb += 1
+                if n_fb:
+                    tick(f"挂载客户端保底 {n_fb} 个")
 
             have = {o.name for o in offers}
             tick("补充客户端独有商品")

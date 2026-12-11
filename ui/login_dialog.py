@@ -108,20 +108,57 @@ class LoginPoller(QThread):
                     "appid": cookies.get("appid", ""),
                     "acctype": cookies.get("acctype", ""),
                 }, ensure_ascii=False)
-                roles_js = cdp.eval_js(
-                    login_mod._JS_ROLE_TMPL.replace("__INJECT__", inj),
-                    timeout=25)
+
+                # 多试几轮：刚登录时票据可能还没完全生效
+                got_role = False
+                last_raw = ""
+                for attempt in range(3):
+                    if self._stop:
+                        break
+                    roles_js = cdp.eval_js(
+                        login_mod._JS_ROLE_TMPL.replace("__INJECT__", inj),
+                        timeout=25)
+                    last_raw = str(roles_js or "")
+                    try:
+                        rj = json.loads(last_raw or "{}")
+                        data = rj.get("data") or []
+                        if data:
+                            ri = (data[0] or {}).get("sRoleInfo") or {}
+                            sess.role_id = str(ri.get("roleCode") or "")
+                            sess.area = str(ri.get("areaID") or "") or sess.area
+                            sess.role_name = ri.get("roleName") or ""
+                            sess.server_name = ri.get("areaName") or ""
+                            if sess.role_id:
+                                got_role = True
+                                break
+                    except Exception:
+                        pass
+                    # 没拿到就等一会再试
+                    time.sleep(2.0 + attempt)
+
+                # 记录诊断信息（帮助排查为什么没拿到角色）
                 try:
-                    rj = json.loads(roles_js or "{}")
-                    data = rj.get("data") or []
-                    if data:
-                        ri = (data[0] or {}).get("sRoleInfo") or {}
-                        sess.role_id = str(ri.get("roleCode") or "")
-                        sess.area = str(ri.get("areaID") or "")
-                        sess.role_name = ri.get("roleName") or ""
-                        sess.server_name = ri.get("areaName") or ""
+                    import os as _os
+                    _d = _os.path.join(
+                        _os.environ.get("LOCALAPPDATA") or _os.path.expanduser("~"),
+                        "ChromaShopHelper")
+                    _os.makedirs(_d, exist_ok=True)
+                    with open(_os.path.join(_d, "role_debug.log"), "a",
+                              encoding="utf-8") as _f:
+                        _f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+                        _f.write(f"got_role={got_role}\n")
+                        _f.write(f"cookies keys={sorted(cookies.keys())}\n")
+                        _f.write(f"acctype={cookies.get('acctype')!r} "
+                                 f"openid={'Y' if cookies.get('openid') else 'N'} "
+                                 f"access_token={'Y' if cookies.get('access_token') else 'N'}\n")
+                        _f.write(f"raw={last_raw[:800]}\n")
                 except Exception:
                     pass
+
+                if not got_role:
+                    self.notice.emit(
+                        "⚠ 没取到角色信息，购买炫彩/英雄可能失败"
+                        "（软件会尝试用客户端保底）")
 
                 if sess.ok:
                     self.notice.emit("登录成功")

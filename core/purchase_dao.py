@@ -46,6 +46,41 @@ def _is_owned(msg: str) -> bool:
             or "-6113" in msg)
 
 
+_FALLBACK_HINTS = (
+    "角色列表为空", "未查询到您的角色", "请先绑定角色",
+    "不支持金币支付", "不支持该支付方式", "价格检查错误",
+    "配置不支持", "该道具不支持",
+)
+
+
+def _try_lcu_fallback(lcu, offer, quantity: int, why: str):
+    """道聚城失败时改用客户端接口买同名商品。
+
+    返回 BuyResult 表示已尝试；None 表示没有保底可用。
+    """
+    it = getattr(offer, "fallback_item", None)
+    if it is None:
+        return None
+    if lcu is None:
+        return BuyResult(offer, False, False,
+                         f"{why}（客户端未连接，无法保底）", quantity)
+    try:
+        from .purchase import buy_one as lcu_buy_one
+        r = lcu_buy_one(lcu, it, dry_run=False, timeout=15.0)
+    except Exception as e:
+        return BuyResult(offer, False, False,
+                         f"{why}；客户端保底失败：{type(e).__name__}", quantity)
+    if r.ok and not r.skipped:
+        offer.owned = True
+        return BuyResult(offer, True, False,
+                         "道聚城不可用，已用客户端购买成功", quantity)
+    if r.skipped:
+        offer.owned = True
+        return BuyResult(offer, True, True, "已拥有，跳过", quantity)
+    return BuyResult(offer, False, False,
+                     f"{why}；客户端保底失败：{getattr(r,'message','')}", quantity)
+
+
 def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
             dry_run: bool = False, retries: int = 5,
             lcu=None) -> BuyResult:
@@ -75,6 +110,24 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
             return BuyResult(offer, False, False,
                              f"{type(e).__name__}: {str(e)[:80]}", quantity)
 
+    # ---- 道聚城没角色 → 优先用客户端（客户端不需要 roleid）----
+    no_role = not (dao is not None
+                   and getattr(dao.sess, "role_id", ""))
+    if no_role and dao is not None and lcu is not None:
+        # 顺手试一下：用客户端账号 ID 当 roleid（有些账号这样能过）
+        try:
+            su = lcu.summoner()
+            aid = su.get("accountId") or su.get("summonerId")
+            if aid and not getattr(dao.sess, "role_id", ""):
+                dao.sess.role_id = str(aid)
+        except Exception:
+            pass
+    if no_role and getattr(offer, "fallback_item", None) is not None:
+        fb = _try_lcu_fallback(lcu, offer, quantity, "道聚城未绑定角色")
+        if fb is not None and (fb.ok or fb.skipped):
+            return fb
+        # 保底没成，继续试着走道聚城
+
     # ---- 道聚城通道 ----
     last = ""
     for attempt in range(retries):
@@ -93,6 +146,10 @@ def buy_one(dao: DaoJu, offer, *, quantity: int = 1,
             if _is_busy(msg) and attempt < retries - 1:
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            # 道聚城这条路走不通 → 试试客户端保底
+            fb = _try_lcu_fallback(lcu, offer, quantity, msg)
+            if fb is not None:
+                return fb
             return BuyResult(offer, False, False, msg, quantity)
         except Exception as e:
             last = f"{type(e).__name__}: {e}"

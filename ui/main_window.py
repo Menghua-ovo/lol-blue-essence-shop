@@ -460,6 +460,13 @@ class MainWindow(QMainWindow):
         self.btn_open.clicked.connect(self.do_open_chests)
         tl.addWidget(self.btn_open)
 
+        self.btn_bind = QPushButton("绑定角色")
+        self.btn_bind.setToolTip(
+            "道聚城没绑定角色时，买「没有原皮肤的炫彩」会失败。"
+            "点这里打开道聚城网页绑一次即可（英雄/星碑不需要）")
+        self.btn_bind.clicked.connect(self.open_bind_page)
+        tl.addWidget(self.btn_bind)
+
         self.btn_login = QPushButton("登录")
         self.btn_login.setToolTip("登录道聚城（微信/QQ），用于读取商城商品")
         self.btn_login.clicked.connect(self.do_login)
@@ -639,7 +646,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.lbl_footer)
         sb.showMessage(f"{APP_TITLE} · {AUTHOR}")
         _logfile("=" * 50)
-        _logfile(f"启动 {APP_TITLE} v2.6.3  frozen={getattr(sys,'frozen',False)}")
+        _logfile(f"启动 {APP_TITLE} v2.6.4  frozen={getattr(sys,'frozen',False)}")
         self._rebuild_cat_buttons()
 
     def _apply_style(self):
@@ -837,6 +844,70 @@ class MainWindow(QMainWindow):
             self._log("✗ 客户端界面 90 秒内未恢复，请手动重启客户端")
             self.btn_restart.setEnabled(True)
             self.statusBar().showMessage("客户端未恢复")
+
+    def open_bind_page(self):
+        """打开道聚城网页绑定角色。
+
+        为什么需要：
+            道聚城买「没有原皮肤的炫彩」需要 roleid（账号在道聚城绑定的角色）。
+            没绑定时会报「未查询到您的角色！[角色列表为空]」。
+
+            英雄/永恒星碑/有原皮的炫彩 不需要，会自动走客户端。
+        """
+        box = QMessageBox(self)
+        box.setWindowTitle("绑定角色")
+        box.setIcon(QMessageBox.Information)
+        box.setText("道聚城需要绑定一次游戏角色")
+        box.setInformativeText(
+            "为什么需要：\n"
+            "  · 买「没有原皮肤的炫彩」时，道聚城要靠绑定信息找角色\n"
+            "  · 没绑定会报「未查询到您的角色」\n\n"
+            "不需要绑定的情况：\n"
+            "  · 英雄、永恒星碑 → 自动走客户端\n"
+            "  · 有原皮肤的炫彩 → 自动走客户端\n\n"
+            "要现在打开道聚城网页绑定吗？（登录后点右上角「绑定角色」）")
+        b_open = box.addButton("打开道聚城网页", QMessageBox.AcceptRole)
+        b_relogin = box.addButton("重新登录", QMessageBox.ActionRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is b_relogin:
+            self.do_login()
+            return
+        if clicked is not b_open:
+            return
+
+        # 用内置浏览器打开道聚城（这样已登录状态可直接绑定）
+        try:
+            from core.embed_browser import EmbeddedBrowser
+            from PySide6.QtWidgets import QDialog, QVBoxLayout
+            dlg = QDialog(self)
+            dlg.setWindowTitle("绑定角色 - 道聚城")
+            dlg.resize(1060, 760)
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(8, 8, 8, 8)
+            br = EmbeddedBrowser()
+            lay.addWidget(br)
+            tip = QLabel("在下方页面点「绑定角色」完成绑定，然后关掉本窗口，"
+                         "再点右上角「登录」重新读取角色。")
+            tip.setStyleSheet(f"color:{C_TEXT2};font-size:12px;")
+            lay.addWidget(tip)
+            dlg.show()
+            br.start("https://daoju.qq.com/lol/",
+                     profile_name="ChromaShopBrowser",
+                     window_size=(1040, 660))
+            dlg.exec()
+            try:
+                br.stop()
+            except Exception:
+                pass
+            self._log("绑定完成后，请点右上角「登录」重新读取角色")
+        except Exception as e:
+            self._log(f"打开绑定页失败：{type(e).__name__}")
+            QMessageBox.information(
+                self, "手动绑定",
+                "请用浏览器打开 https://daoju.qq.com/lol/ ，"
+                "登录后点页面上的「绑定角色」完成绑定。")
 
     def open_logs_folder(self):
         """打开日志文件夹，方便闪退后找到 crash.log。"""
@@ -1922,7 +1993,9 @@ class MainWindow(QMainWindow):
 
         who = sess.role_name or (sess.uin[:12] if sess.uin else "已登录")
         area = f"（{sess.server_name}）" if sess.server_name else ""
-        warn = "" if sess.role_id else "  [未取到角色，炫彩/英雄可能买不了]"
+        warn = ("" if sess.role_id else
+                "  [道聚城未绑定角色：英雄/星碑/有原皮炫彩自动走客户端；"
+                "无原皮炫彩请点「绑定角色」]")
         self._log(f"✓ 登录成功：{who}{area}{warn}")
         self.reload(force=True)
 
