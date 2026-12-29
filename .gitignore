@@ -40,7 +40,11 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
-# 个人/敏感
+# 个人/敏感与调试抓包输出
 session.json
 creds.tmp
 *.env
+lf.txt
+lfe.txt
+wl.txt
+wle.txt

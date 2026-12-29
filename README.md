@@ -1,239 +1,205 @@
-# 精粹商店助手
+<div align="center">
 
-> 英雄联盟国服「蓝色精粹商店」批量购买工具
->
-> 作者：Github@menghua-ovo　·　BUG 反馈 QQ：1252529672　·　**本软件免费，请勿用于商业用途**
+<h1>精粹商店助手（LOL Blue Essence Shop Helper）</h1>
+
+<p><b>Menghua-ovo · 英雄联盟国服「蓝色精粹商店」双通道批量购买与盲盒开箱桌面工具</b></p>
+
+<p>支持 <b>腾讯道聚城 + 客户端 LCU 双通道合并（实测覆盖 1842 项）</b>、<b>内置浏览器扫码自动读取登录态与角色绑定</b>、<b>无原皮肤购买支持精粹支付的炫彩</b>、<b>按余额全选 + 购物车核对结算</b> 与 <b>战利品盲盒一键开箱</b>；纯绿色解压即用，不注入游戏进程、不改内存。</p>
+
+<p>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Release&color=0969da" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases">
+    <img src="https://img.shields.io/github/downloads/Menghua-ovo/lol-blue-essence-shop/total?style=flat-square&logo=github&label=Downloads&color=2ea44f" alt="Total Downloads" />
+  </a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/stargazers">
+    <img src="https://img.shields.io/github/stars/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Stars&color=e3b341" alt="GitHub Stars" />
+  </a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/blob/main/LICENSE">
+    <img src="https://img.shields.io/github/license/Menghua-ovo/lol-blue-essence-shop?style=flat-square&label=License&color=6e7681" alt="License" />
+  </a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/OS-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/UI-PySide6%20(MIUIX)-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6 MIUIX" />
+  <img src="https://img.shields.io/badge/Runtime-Standalone%20No%20Python%20Needed-6e7681?style=flat-square" alt="Standalone" />
+</p>
+
+<p>
+  <a href="#下载与快速上手">下载与上手</a> ·
+  <a href="#核心功能">核心功能</a> ·
+  <a href="#双通道与购买机制">双通道机制</a> ·
+  <a href="#项目结构与构建">项目结构与构建</a> ·
+  <a href="#技术要点踩坑记录">技术要点</a> ·
+  <a href="#开源协议与免责声明">免责声明</a>
+</p>
+
+</div>
 
 ---
 
-## 下载
+## 下载与快速上手
 
-**直接下载（推荐）**
+### 直接下载（推荐）
 
-👉 **[ChromaShopHelper-v2.8.5-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.8.5/ChromaShopHelper-v2.8.5-win64.zip)** （28.5 MB）
+👉 **[ChromaShopHelper-v2.8.5-win64.zip](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/download/v2.8.5/ChromaShopHelper-v2.8.5-win64.zip)**（ZIP 压缩包约 `28.5 MB`，解压后目录约 `70~75 MB`）
 
-或前往 [Releases 页面](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases) 下载最新版。
+或前往 [Releases 页面](https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest) 下载最新版本。
 
-**使用步骤**
+### 快速上手步骤
 
-1. 解压 `ChromaShopHelper-v2.8.5-win64.zip`（**必须整个文件夹一起用，不能只拷 exe**）
-2. 启动英雄联盟客户端并登录
-3. 双击 `精粹商店助手.exe`
-4. 首次点右上角 **「登录」**，在弹出的窗口里扫码登录道聚城（微信 / QQ 均可），
-   登录成功后会自动读取，**无需手动复制 Cookie**
-5. 勾选商品 → 先点「预演」核对金额 → 取消预演模式 → 点「购买」
+1. **完整解压**：将压缩包解压到任意普通目录（如桌面或 `D:\精粹商店助手\`；**必须整个文件夹连同 `_internal` 一起使用，不能只把 `.exe` 单独拷出来**）。
+2. **登录游戏客户端**：启动英雄联盟国服客户端（WeGame 或官方启动器均可），登录账号并等待好友列表加载完成。
+3. **启动工具**：双击文件夹内的 **`精粹商店助手-v2.8.5.exe`**，左上角会自动读取当前游戏 ID、等级与蓝色精粹余额。
+4. **扫码登录道聚城（首次需要）**：点击右上角 **「登录」**，在内置浏览器窗口中用微信或 QQ 扫码登录道聚城（如需无原皮肤买炫彩，请确认窗口顶部显示已绑定当前大区角色，未绑定可在页面内点「立即绑定」），完成后点击 **「我已登录，抓取」** 即可自动保存凭证，**无需手动按 F12 复制任何 Cookie**。
+5. **挑选商品**：按英雄 / 分类 / 皮肤 / 价格浏览筛选，勾选心仪商品（或点击底部 **「按余额全选」** 自动按低价优先凑满当前余额），点击右下角 **「加入购物车」**。
+6. **核对并结算**：打开底部 **「购物车」** 核对商品明细、合计与剩余精粹（余额不足会自动标红拦截），确认无误后点 **「结算」** 并二次确认下单。
+7. **战利品开箱**：若购买了「神秘 Q 版图标」（到账形态为战利品宝箱），可在买完弹窗或随时点击顶部 **「开箱」** 一键批量开启。
 
-> 环境要求：Windows 10 / 11 64 位，无需安装 Python、.NET、WebView2。
-> 内置登录窗口使用系统自带 Edge（Win10/11 均自带）。
+> **运行环境**：Windows 10 / 11 64 位 + 英雄联盟国服客户端；无需安装 Python、.NET 或 WebView2（内置登录自动调用系统自带 Edge / Chrome 内核）。详细图文级问答见随包附带的 [使用说明.txt](使用说明.txt)。
 
 ---
 
 ## 这是什么
 
-把国服蓝色精粹商店里**能用蓝色精粹买的东西全都列出来**，支持筛选、批量下单、盲盒开箱的桌面工具。
+把英雄联盟国服「蓝色精粹商店」里**所有能用蓝色精粹购买的商品**一次性完整列出来，支持多维筛选、按余额凑单、购物车批量结算与盲盒一键开箱的桌面工具。
 
-原版《炫彩收集者》已因客户端接口变更失效。本项目重新对接 **LCU + 腾讯道聚城双通道**，
-覆盖客户端商城看不到的商品（神秘Q版图标、图标、守卫、头衔等）。
+早期同类工具已随客户端接口变更失效；本项目重新对接 **腾讯道聚城 Web 接口 + 客户端本地 LCU 双通道**，既补齐了客户端商城里根本看不到的道聚城独家商品（神秘 Q 版图标、特定图标、守卫、头衔等），又解决了连续下单卡死客户端与无原皮肤炫彩购买问题。
 
 ---
 
-## 功能
+## 核心功能
 
-### 商品覆盖（实测 1842 项）
+### 商品覆盖（实测约 1842 项，以当期开放目录与账号状态为准）
 
-| 分类 | 数量 | 来源 |
-|---|---|---|
-| **炫彩** | 1463（其中 1405 个 2000 精粹）| LCU 为主 |
-| **英雄** | 174 | LCU |
-| **永恒星碑** | 179 | LCU |
-| **神秘Q版图标** | **13**（2500 精粹，LCU 拿不到）| 道聚城 |
-| **图标** | **2**（小恶魔崔丝塔娜、男爵帽魄罗）| 道聚城 |
-| **其他** | 11（守卫 6000、符文页 6300、旗帜/头衔 250000）| 道聚城 |
+| 分类 | 实测数量 | 精粹档位参考 | 通道来源 |
+| :--- | :--- | :--- | :--- |
+| **炫彩** | 1463（其中 1405 款 2000 精粹） | 主流 2000，少量 10000 | 道聚城 Web + LCU 双源互补 |
+| **英雄** | 174 | 225 / 675 / 1575 / 2400 等 | LCU 客户端为主 |
+| **永恒星碑** | 179 | 2500 / 14750 | LCU 客户端为主 |
+| **神秘 Q 版图标** | **13**（限购 1，盲盒宝箱） | 2500 精粹（LCU 目录无此项） | 道聚城独家 |
+| **图标** | **2**（小恶魔崔丝塔娜、男爵帽魄罗） | 2000 / 2500 精粹 | 道聚城独家 |
+| **其他** | 11（守卫、符文页、旗帜、头衔） | 6000 / 6300 / 250000 | 道聚城独家 |
 
-**双通道设计**：
+### 浏览、预览与凑单
+
+- **四维分组与筛选**：支持按英雄（默认）/ 按分类 / 按皮肤 / 按价格四维分组，支持价格档位一键筛选、关键词搜索（英雄名 / 皮肤名 / 炫彩名）与「只看可购买 / 只看未拥有」过滤；三态级联勾选并在组头实时汇总条数与总价。
+- **按余额全选**：一键按低价优先勾选当前精粹余额买得起的未拥有商品（自动扣除购物车内已选金额，绝不超支）。
+- **本地原画大图预览**：右侧预览该炫彩专属立绘（`chromaPath`）、英雄基础原画或头像，列表行内展示主配色圆角色块，资源直接取自本地客户端，零外网图片依赖。
+
+### 购物车、安全结算与一键开箱
+
+- **购物车与双重防呆**：支持跨分类加购、修改单品数量（限购品自动锁定 1 件）、三种方式删单品及一键清空；底部实时计算合计、余额与差额，余额不足硬拦截，结算前二次弹窗列出明细确认。
+- **战利品盲盒开箱**：道聚城购入的「神秘 Q 版图标」在游戏内实为 `NOT_REDEEMABLE` 宝箱（如 `CHEST_372`），点击顶部 **「开箱」** 即可自动调用 `POST /lol-loot/v1/recipes/{id}_OPEN/craft` 批量开启为永久图标。
+- **内置诊断与崩溃留痕**：顶部 **「诊断」** 按钮可实时检查双通道连接状态，并一键打开 `%LOCALAPPDATA%\ChromaShopHelper` 日志目录（内置主线程、子线程与 `faulthandler` 三层崩溃日志守护）。
+
+---
+
+## 双通道与购买机制
 
 ```
-LCU 客户端商城（主）
-  ├─ 全量炫彩（2000 精粹，客户端才是这个真实价）
-  ├─ 英雄、永恒星碑
-  └─ 已拥有状态、英雄中文名、皮肤原画、精粹余额
+腾讯道聚城 Web 商城（主购买与独家商品通道）
+  ├─ 覆盖 LCU 目录没有的 13 款神秘 Q 版图标、特定图标、守卫、头衔
+  ├─ Web 接口下单不占用 LCU purchase 服务，无连续下单卡死问题（遇「系统繁忙」自动递增退避重试）
+  └─ 不校验前置原皮肤：只要道聚城配了精粹价且账号已绑定大区角色，无原皮肤炫彩也能直接买
 
-道聚城 腾讯商城（补充）
-  ├─ 神秘Q版图标 13 个（LCU 商店目录里根本没有）
-  ├─ 图标、守卫、头衔、旗帜
-  └─ 走 Web 接口购买，不会卡死客户端
+LCU 客户端本地接口（目录互补、原画余额与自动保底通道）
+  ├─ 提供客户端精粹价炫彩、英雄、永恒星碑、召唤师精粹余额与本地高清立绘
+  ├─ 与道聚城 UUID 清单组成「双源已拥有联判」（解决微信区道聚城清单偶发返回空的问题，买完即刻刷新）
+  └─ 保底下单：道聚城不支持精粹支付或未绑角色时自动回退客户端下单
 ```
 
-> 同名商品以 LCU 为准：同一个炫彩在道聚城标「2000 点券」，
-> 在 LCU 标「2000 精粹」，软件显示和购买都以精粹价走 LCU。
+- **只买蓝色精粹商品**：同一商品若在道聚城仅标点券而在 LCU 标 2000 蓝色精粹，自动走 LCU 蓝色精粹通道，**绝不消耗点券**。
+- **安全重连策略（不乱杀客户端）**：自 `v2.8.0+` 起废除了早期“每 8 笔主动重启客户端 Ux”的做法；仅当单笔 LCU 下单确实发生 RPC/断连异常时，先**原地重试 2 次（不碰客户端）** → 仍失败优先尝试**免杀重连** → 确需重启 `LeagueClientUx` 时受 **90 秒冷却与单批最多 3 次上限 + 进程年龄保护** 约束，彻底避免误杀或拖死客户端。
 
-### 购买
+---
 
-- **购物车**：勾选商品加入购物车，可在购物车里改数量、单独删除、清空
-- **结算前确认**：显示合计、余额、差额，余额不足会拦截
-- 二次确认弹窗：列出全部条目、合计、购买后余额；余额不足标红禁用
-- 中文错误提示：已拥有 / 精粹不足 / 余额不足 / 系统繁忙 / 不支持该支付
-- **自动重试**：道聚城限流（「系统繁忙」）用递增退避重试最多 5 次
-- **断连自恢复**：LCU 通道每 8 笔主动重启界面进程防止僵死
-- **炫彩没有原皮也能买**（实测服务端只校验余额，不拦前置条件）
+## 界面与快捷键
 
-### 开箱（关键）
+- **界面**：Qt 原生窗口（PySide6），MIUIX 视觉风格，固定 `1280×720`。
+- **快捷键**：`F5` 后台异步刷新拥有状态与余额（不卡界面） · `Ctrl+F` 聚焦搜索框。
 
-道聚城买到的「神秘Q版图标」其实是**宝箱**，买完只进战利品，
-状态 `NOT_REDEEMABLE`，**必须开启才会变成图标**。
+---
+
+## 项目结构与构建
+
+### 项目结构
 
 ```
-买「神秘Q版图标-班德尔城」 2500精粹 → 得到 CHEST_372
-        ↓ 点「开箱」
-POST /lol-loot/v1/recipes/CHEST_372_OPEN/craft?repeat=1
-        body: ["CHEST_372"]
-        ↓
-得到「可爱崔丝塔娜 图标」
-```
-
-- 顶部 **「开箱」** 按钮：一键开启战利品里所有宝箱
-- 买完盲盒会**自动弹窗**问「要不要立即开箱」
-
-### 浏览
-
-- 四种分组：按英雄（默认）/ 按分类 / 按皮肤 / 按价格
-- 价格档位一键筛选（225 / 675 / 1575 / 2000 / 2500 / 10000 …）
-- 搜索英雄名 / 皮肤名 / 炫彩名
-- 只看可购买 / 只看未拥有
-- 三态级联勾选，组头显示条数与总价
-
-### 预览
-
-- 右侧大图预览，炫彩显示**该炫彩自己的立绘**（chromaPath）
-- 英雄显示基础皮肤原画，星碑显示英雄头像
-- 图片全部来自客户端本地资源，不依赖外网
-- 列表行内显示主配色**纯色圆角色块**
-
----
-
-## 界面
-
-- Qt 原生窗口（PySide6），固定 1280×720，不可缩放，无最大化
-- MIUIX 风格；启动弹窗声明作者与反馈；右下角常驻反馈与免费声明
-
----
-
-## 使用方法
-
-1. 启动英雄联盟客户端并登录
-2. 双击 `精粹商店助手.exe`
-3. 首次使用点右上角 **「登录」**，在浏览器里登录道聚城（微信/QQ 均可），
-   把 `document.cookie` 粘贴到引导页提交
-4. 之后启动会自动使用上次登录
-
-> **必须整个文件夹一起使用**，不能只拷 exe。
-
----
-
-## 快捷键
-
-| 按键 | 功能 |
-|---|---|
-| `F5` | 刷新数据 |
-| `Ctrl+F` | 聚焦搜索框 |
-
----
-
-## 运行环境
-
-- Windows 10 / 11 64 位
-- 英雄联盟国服客户端
-- 无需安装 Python / .NET / WebView2
-
----
-
-## 项目结构
-
-```
-精粹商店助手/
-├── main.py                 程序入口
-├── ui/main_window.py       Qt 主窗口
+lol-blue-essence-shop/
+├── main.py                 程序入口（含主线程/子线程/C 层三路崩溃日志守护）
+├── build_release.py        一键版本号同步、PyInstaller 打包、瘦身与归档脚本
+├── slim.py                 打包后体积精简脚本（约 110 MB → 70~75 MB）
+├── 使用说明.txt            面向普通用户的详细步骤与常见问题说明书（随包分发）
+├── ui/
+│   ├── main_window.py      Qt 主窗口（浏览、筛选、预览、按余额全选、诊断）
+│   ├── cart.py             购物车与结算确认窗口
+│   └── login_dialog.py     道聚城内置登录、大区识别与角色绑定检测窗口
 ├── core/
-│   ├── lcu.py              LCU 连接层（发现端口令牌、鉴权、HTTP、库存）
-│   ├── catalog.py          LCU 商城目录构建（含拥有状态、原画）
-│   ├── purchase.py         LCU 购买引擎（分批 + 断连重启）
-│   ├── daoju.py            道聚城接口（商品库、购买、hash33/p_tk）
-│   ├── market.py           双通道合并（LCU 为主 + 道聚城补充）
-│   ├── purchase_dao.py     双通道购买分流（道聚城 / LCU）
-│   ├── loot.py             LCU 战利品开箱
-│   └── login.py            内置登录（Edge app 模式，自动抓 Cookie + roleid）
+│   ├── lcu.py              LCU 连接层（发现端口令牌、鉴权、HTTP、库存、安全重连）
+│   ├── catalog.py          LCU 商城目录构建（含拥有状态与本地原画读取）
+│   ├── purchase.py         LCU 购买请求封装与降级重试
+│   ├── daoju.py            道聚城接口（商品库解析、下单、hash33/p_tk 计算）
+│   ├── market.py           道聚城 + LCU 双通道合并与双源已拥有状态联判
+│   ├── purchase_dao.py     双通道顺序下单分流、道聚城退避重试与 LCU 保底控制
+│   ├── loot.py             LCU 战利品宝箱一键开启
+│   ├── login.py            登录态管理、Cookie 与 roleid 提取
+│   └── embed_browser.py    调用系统自带 Edge/Chrome 调试端口的内嵌扫码登录支持
 ├── assets/
-│   ├── goods.json.gz       内置商品库（0.87MB，压缩后）
-│   └── app.ico
-├── docs/                   截图
-├── slim.py                 打包后精简脚本（110MB → 68MB）
-└── requirements.txt
+│   ├── goods.json.gz       内置压缩商品库（约 0.87 MB）
+│   └── app.ico / app.png   应用图标资源
+├── docs/                   界面预览截图
+└── requirements.txt        Python 依赖清单
 ```
 
----
-
-## 从源码运行
+### 从源码运行
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-## 自行打包
+### 一键打包发布（推荐）
 
 ```bash
 pip install pyinstaller
-pyinstaller --noconfirm --onedir --windowed \
-  --name "精粹商店助手" --icon "assets/app.ico" --add-data "assets;assets" \
-  --exclude-module tkinter --exclude-module numpy --exclude-module pandas \
-  --exclude-module matplotlib --exclude-module PIL --exclude-module webview \
-  --noupx main.py
-python slim.py      # 删掉用不到的大文件，110MB → 70MB
+python build_release.py 2.8.5
 ```
+
+`build_release.py` 会自动同步版本号、调用 PyInstaller（`--onedir --windowed --collect-all websocket --hidden-import psutil` 并剔除无用重型模块）、执行 `slim.py` 剔除 `opengl32sw.dll` / 多余语言包 / `cryptography` 等冗余文件（解压目录从约 `110 MB` 精简至 `70~75 MB`），最终生成带版本号的 `精粹商店助手-v<版本>.exe` 与 `ChromaShopHelper-v<版本>-win64.zip`（约 `28.5 MB`）。
 
 ---
 
 ## 技术要点（踩坑记录）
 
-| 问题 | 结论 |
-|---|---|
-| LCU 买 8 个后卡住 | LCU purchase 服务会僵死（端口还监听但不响应），只能重启 Ux。改为每 8 笔主动重启 |
-| 道聚城商品库怎么拿 | `_service=goods.hs.res` 返回 `sfilePath`，下载 7.9MB 的 `tblolGoods.json`（4787 商品）|
-| 道聚城价格字段 | `sPriceInfo.sJbPriceInfo.iPrice` = 蓝色精粹；`sDqPriceInfo.iPrice` = 点券 |
-| `p_tk` 怎么算 | `hash33(access_token.substr(22,10))`，hash33 是 QQ 经典 g_tk 算法 |
-| 微信 / QQ 登录区别 | `acctype=wx` vs `acctype=qc`，**必须原样传递**，qc 当 wx 会报「微信登录态校验失败」|
-| `role.bind_list` 调不通 | 对非浏览器请求有风控。改用浏览器内 `<script>`(JSONP) 调，拿 roleid |
-| 大区怎么确定 | 扫 `app.player.own_items&area=1..20`，取条目最多的（全区数据量差异巨大）|
-| 买盲盒后图标没到 | 买到的是宝箱，必须 `/lol-loot/v1/recipes/{id}_OPEN/craft` 开启，body 是**字符串数组** |
-| 没原皮能不能买炫彩 | 能。客户端日志显示只报 `purchase.notEnoughCurrency`，不校验前置皮肤/英雄 |
-| `POST /lol-purchase-widget/v2/purchaseItems` 500 | `purchaseCurrencyInfo` 必须带 **`price`**（不是 `cost`）|
-| QPixmap 不显示 | 只能在 GUI 线程创建；工作线程用信号抛字节回主线程 |
-| 单文件打包报临时目录错误 | 改用 `--onedir` |
+| 问题 | 实测结论与处理方案 |
+| :--- | :--- |
+| LCU 连续下单偶发无响应 | LCU `purchase` 服务高压下易假死；优先走道聚城 Web 接口分流，LCU 保底单笔异常时先原地重试 2 次 + 免杀重连，确需重启 Ux 受 90s 冷却与单批 3 次上限保护 |
+| 无原皮肤炫彩怎么买 | 客户端商城会隐藏且接口拒单（`purchase.summonerMissingRequiredItems`）；道聚城 Web 接口不校验前置原皮，绑定大区角色后可直接用精粹购入（游戏内获得原皮后即可使用） |
+| 道聚城商品库与价格字段 | `_service=goods.hs.res` 拉取 `tblolGoods.json`（4787 商品）；`sPriceInfo.sJbPriceInfo.iPrice` 为蓝色精粹价，`sDqPriceInfo.iPrice` 为点券价 |
+| `p_tk` 与微信 / QQ 登录态 | `p_tk = hash33(access_token.substr(22,10))`；`acctype=wx` 与 `acctype=qc` 必须原样透传，混用会报「微信登录态校验失败」 |
+| `role.bind_list` 风控与微信区空清单 | 非浏览器直调易受风控，改为内置浏览器页面内读取绑定角色；已拥有状态采用「道聚城 UUID 清单 + 客户端库存」双源联判，买完 2~3 秒快速刷新 |
+| 买完盲盒没看到新图标 | 购入的是战利品宝箱，需调用 `POST /lol-loot/v1/recipes/{id}_OPEN/craft`（请求体为字符串数组 `["CHEST_xxx"]`）开启后才变为图标 |
+| `POST /lol-purchase-widget/v2/purchaseItems` 报 400/500 | `purchaseCurrencyInfo` 字段必须命名为 **`price`**（写 `cost` 会报 `purchase.itemOrder.cost.required`） |
+| Qt 线程安全与打包形式 | `QPixmap` 仅限 GUI 主线程创建（后台线程通过 Signal 传原始字节）；单文件 `--onefile` 易触发临时解压异常，统一采用 `--onedir` 文件夹分发 |
 
 ---
 
-## 体积优化
+## 反馈与交流
 
-原始 110 MB → **70 MB**（`slim.py`）：
-
-| 删除项 | 省 |
-|---|---|
-| `opengl32sw.dll`（软件 OpenGL 兜底，有显卡用不到）| 19.7 MB |
-| `cryptography`（urllib3 的 pyopenssl 后端带进来的）| 9.8 MB |
-| `translations` 语言包（只留中文）| 6.8 MB |
-| `Qt6Network.dll` / `Qt6Svg.dll`（不用）| 2.3 MB |
-| 多余 imageformats 插件 | 1.6 MB |
+- **作者**：GitHub [**@Menghua-ovo**](https://github.com/Menghua-ovo) / 酷安 [**@使一颗心免于哀伤_**](https://www.coolapk.com/u/2890594)
+- **BUG 反馈**：提交 [GitHub Issue](https://github.com/Menghua-ovo/lol-blue-essence-shop/issues) 或联系 QQ `1252529672`（闪退或异常请点顶部「诊断 → 打开日志文件夹」附带 `crash.log`）。
 
 ---
 
-## 免责声明
+## 开源协议与免责声明
 
-- 通过客户端**本地 LCU 接口**与**腾讯道聚城 Web 接口**操作，等价于用户在客户端/商城里的手动点击
-- 不注入、不改内存、不伪造登录
-- 所有操作使用**用户自己的蓝色精粹**，扣费不可逆，请务必先用「预演模式」核对
-- 自动化脚本，**使用风险自负**
-- 本项目仅供学习交流，**完全免费，请勿用于商业用途，请勿倒卖**
+- 本工具通过英雄联盟客户端**本地 LCU 接口**与**腾讯道聚城公开 Web 接口**执行操作，等价于用户在客户端或网页商城内的手动点击；**不注入游戏进程、不读写游戏内存、不伪造登录凭证**。
+- 所有购买均消耗**用户本人账号内的蓝色精粹**，游戏内精粹消费不可撤销、无法退款，点击「结算」前请务必核对购物车明细与合计金额。
+- 本项目完全免费并基于 [MIT License](LICENSE) 按「原样（AS-IS）」开源，不附带任何明示或暗示担保；**请勿在任何第三方渠道付费购买谨防受骗**，使用本自动化工具产生的一切风险与后果均由使用者自行承担。
 
 ---
 
-**如果这个工具帮到了你，欢迎点个 Star。**
+**如果这个工具帮到了你，欢迎点个 Star ⭐**

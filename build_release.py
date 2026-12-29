@@ -56,6 +56,7 @@ def main():
             continue
         t = open(fp, encoding="utf-8").read()
         t = re.sub(r"精粹商店助手\s+v\d+(?:\.\d+)*", f"精粹商店助手  v{ver}", t)
+        t = re.sub(r"精粹商店助手-v\d+(?:\.\d+)*\.exe", f"{exe_name}.exe", t)
         t = re.sub(r"ChromaShopHelper-v\d+(?:\.\d+)*-win64\.zip", zip_ascii, t)
         t = re.sub(r"/releases/download/v\d+(?:\.\d+)*/",
                    f"/releases/download/{tag}/", t)
