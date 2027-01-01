@@ -9,18 +9,10 @@
 <p>支持 <b>腾讯道聚城 + 客户端 LCU 双通道合并（实测覆盖 1842 项）</b>、<b>内置浏览器扫码自动读取登录态与角色绑定</b>、<b>无原皮肤购买支持精粹支付的炫彩</b>、<b>按余额全选 + 购物车核对结算</b> 与 <b>战利品盲盒一键开箱</b>；纯绿色解压即用，不注入游戏进程、不改内存。</p>
 
 <p>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Release&color=0969da" alt="Latest Release" />
-  </a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases">
-    <img src="https://img.shields.io/github/downloads/Menghua-ovo/lol-blue-essence-shop/total?style=flat-square&logo=github&label=Downloads&color=2ea44f" alt="Total Downloads" />
-  </a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/stargazers">
-    <img src="https://img.shields.io/github/stars/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Stars&color=e3b341" alt="GitHub Stars" />
-  </a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/blob/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Menghua-ovo/lol-blue-essence-shop?style=flat-square&label=License&color=6e7681" alt="License" />
-  </a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest"><img src="https://img.shields.io/github/v/release/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Release&color=0969da" alt="Latest Release" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases"><img src="https://img.shields.io/github/downloads/Menghua-ovo/lol-blue-essence-shop/total?style=flat-square&logo=github&label=Downloads&color=2ea44f" alt="Total Downloads" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/stargazers"><img src="https://img.shields.io/github/stars/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Stars&color=e3b341" alt="GitHub Stars" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Menghua-ovo/lol-blue-essence-shop?style=flat-square&label=License&color=6e7681" alt="License" /></a>
 </p>
 
 <p>

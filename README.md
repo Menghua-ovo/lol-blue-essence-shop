@@ -27,7 +27,7 @@
   <a href="#dual-channel-architecture">Dual-Channel</a> ·
   <a href="#project-layout--building">Build</a> ·
   <a href="#technical-notes">Technical Notes</a> ·
-  <a href="#license--disclaimer">Disclaimer</a>
+  <a href="#feedback-license--disclaimer">Disclaimer</a>
 </p>
 
 </div>
