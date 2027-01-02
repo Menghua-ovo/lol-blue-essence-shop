@@ -1,6 +1,11 @@
 <div align="center">
 
-<h1>精粹商店助手（LOL Blue Essence Shop Helper）</h1>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/repo-hero-zh-dark.svg" />
+    <img src="assets/repo-hero-zh-light.svg" width="100%" alt="精粹商店助手（LOL Blue Essence Shop Helper）" />
+  </picture>
+</p>
 
 <p><b><a href="README.md">English</a> · 简体中文</b></p>
 

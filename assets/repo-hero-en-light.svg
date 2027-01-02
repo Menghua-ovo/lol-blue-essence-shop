@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="178" viewBox="0 0 880 178" fill="none">
+  <defs>
+    <linearGradient id="rh_lol_hextech_en_l_bg" x1="0" y1="0" x2="880" y2="178" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#eff6ff"/><stop offset="0.52" stop-color="#e0f2fe"/><stop offset="1" stop-color="#fefce8"/></linearGradient>
+    <radialGradient id="rh_lol_hextech_en_l_g1" cx="730" cy="84" r="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0284c7" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0284c7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rh_lol_hextech_en_l_g2" cx="810" cy="36" r="155" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rh_lol_hextech_en_l_gem" x1="740" y1="30" x2="816" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e0f2fe"/><stop offset="0.45" stop-color="#38bdf8"/><stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="878" height="176" rx="22" fill="url(#rh_lol_hextech_en_l_bg)" stroke="#93c5fd" stroke-width="1.4"/>
+  <rect x="1" y="1" width="878" height="176" rx="22" fill="url(#rh_lol_hextech_en_l_g1)"/>
+  <rect x="1" y="1" width="878" height="176" rx="22" fill="url(#rh_lol_hextech_en_l_g2)"/>
+
+  <g stroke="#d97706" stroke-opacity="0.30" stroke-width="1.3">
+    <polygon points="776,18 842,89 776,160 710,89"/>
+    <polygon points="776,32 828,89 776,146 724,89" stroke="#0284c7" stroke-opacity="0.38"/>
+  </g>
+  <polygon points="776,42 810,89 776,136 742,89" fill="url(#rh_lol_hextech_en_l_gem)" stroke="#d97706" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="776,56 794,89 776,122 758,89" fill="#ffffff" fill-opacity="0.34"/>
+  <circle cx="716" cy="46" r="2.6" fill="#d97706" fill-opacity="0.75"/>
+  <circle cx="838" cy="132" r="2.4" fill="#0284c7" fill-opacity="0.75"/>
+
+  <text x="38" y="56" fill="#0c2340" font-family="system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="25" font-weight="700" letter-spacing="0.2">LOL Blue Essence Shop Helper</text>
+  <text x="38" y="88" fill="#2a4768" font-family="system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.2" font-weight="400">Dual-Channel Batch Shopping &amp; Loot-Box Opener for LoL CN Emporium (Windows)</text>
+
+  <g font-family="system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="11" font-weight="600">
+    <rect x="38.0" y="114" width="170.4" height="27" rx="13.5" fill="#ffffff" fill-opacity="0.88" stroke="#93c5fd" stroke-width="1.15"/>
+    <text x="123.2" y="131.5" text-anchor="middle" fill="#0369a1">Daojucity + LCU Dual</text>
+    <rect x="216.4" y="114" width="177.5" height="27" rx="13.5" fill="#ffffff" fill-opacity="0.88" stroke="#93c5fd" stroke-width="1.15"/>
+    <text x="305.2" y="131.5" text-anchor="middle" fill="#0369a1">QR Login · Chroma Buy</text>
+    <rect x="401.9" y="114" width="182.3" height="27" rx="13.5" fill="#ffffff" fill-opacity="0.88" stroke="#93c5fd" stroke-width="1.15"/>
+    <text x="493.1" y="131.5" text-anchor="middle" fill="#0369a1">1-Click Mystery Chest</text>
+    <rect x="592.2" y="114" width="166.2" height="27" rx="13.5" fill="#ffffff" fill-opacity="0.88" stroke="#93c5fd" stroke-width="1.15"/>
+    <text x="675.3" y="131.5" text-anchor="middle" fill="#0369a1">Zero Game Injection</text>
+  </g>
+</svg>
