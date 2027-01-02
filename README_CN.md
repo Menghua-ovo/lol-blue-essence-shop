@@ -73,14 +73,64 @@
 
 ### 商品覆盖（实测约 1842 项，以当期开放目录与账号状态为准）
 
-| 分类 | 实测数量 | 精粹档位参考 | 通道来源 |
-| :--- | :--- | :--- | :--- |
-| **炫彩** | 1463（其中 1405 款 2000 精粹） | 主流 2000，少量 10000 | 道聚城 Web + LCU 双源互补 |
-| **英雄** | 174 | 225 / 675 / 1575 / 2400 等 | LCU 客户端为主 |
-| **永恒星碑** | 179 | 2500 / 14750 | LCU 客户端为主 |
-| **神秘 Q 版图标** | **13**（限购 1，盲盒宝箱） | 2500 精粹（LCU 目录无此项） | 道聚城独家 |
-| **图标** | **2**（小恶魔崔丝塔娜、男爵帽魄罗） | 2000 / 2500 精粹 | 道聚城独家 |
-| **其他** | 11（守卫、符文页、旗帜、头衔） | 6000 / 6300 / 250000 | 道聚城独家 |
+<table>
+  <thead>
+    <tr>
+      <th align="left">分类</th>
+      <th align="left">实测数量</th>
+      <th align="left">精粹档位参考</th>
+      <th align="left">通道来源</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>炫彩</strong></td>
+      <td>1463（其中 1405 款 2000 精粹）</td>
+      <td>主流 2000，少量 10000</td>
+      <td>道聚城 Web + LCU 双源互补</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>英雄</strong></td>
+      <td>174</td>
+      <td>225 / 675 / 1575 / 2400 等</td>
+      <td>LCU 客户端为主</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>永恒星碑</strong></td>
+      <td>179</td>
+      <td>2500 / 14750</td>
+      <td>LCU 客户端为主</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>神秘 Q 版图标</strong></td>
+      <td><strong>13</strong>（限购 1，盲盒宝箱）</td>
+      <td>2500 精粹（LCU 目录无此项）</td>
+      <td>道聚城独家</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>图标</strong></td>
+      <td><strong>2</strong>（小恶魔崔丝塔娜、男爵帽魄罗）</td>
+      <td>2000 / 2500 精粹</td>
+      <td>道聚城独家</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>其他</strong></td>
+      <td>11（守卫、符文页、旗帜、头衔）</td>
+      <td>6000 / 6300 / 250000</td>
+      <td>道聚城独家</td>
+    </tr>
+  </tbody>
+</table>
 
 ### 浏览、预览与凑单
 
@@ -173,16 +223,62 @@ python build_release.py 2.8.5
 
 ## 技术要点（踩坑记录）
 
-| 问题 | 实测结论与处理方案 |
-| :--- | :--- |
-| LCU 连续下单偶发无响应 | LCU `purchase` 服务高压下易假死；优先走道聚城 Web 接口分流，LCU 保底单笔异常时先原地重试 2 次 + 免杀重连，确需重启 Ux 受 90s 冷却与单批 3 次上限保护 |
-| 无原皮肤炫彩怎么买 | 客户端商城会隐藏且接口拒单（`purchase.summonerMissingRequiredItems`）；道聚城 Web 接口不校验前置原皮，绑定大区角色后可直接用精粹购入（游戏内获得原皮后即可使用） |
-| 道聚城商品库与价格字段 | `_service=goods.hs.res` 拉取 `tblolGoods.json`（4787 商品）；`sPriceInfo.sJbPriceInfo.iPrice` 为蓝色精粹价，`sDqPriceInfo.iPrice` 为点券价 |
-| `p_tk` 与微信 / QQ 登录态 | `p_tk = hash33(access_token.substr(22,10))`；`acctype=wx` 与 `acctype=qc` 必须原样透传，混用会报「微信登录态校验失败」 |
-| `role.bind_list` 风控与微信区空清单 | 非浏览器直调易受风控，改为内置浏览器页面内读取绑定角色；已拥有状态采用「道聚城 UUID 清单 + 客户端库存」双源联判，买完 2~3 秒快速刷新 |
-| 买完盲盒没看到新图标 | 购入的是战利品宝箱，需调用 `POST /lol-loot/v1/recipes/{id}_OPEN/craft`（请求体为字符串数组 `["CHEST_xxx"]`）开启后才变为图标 |
-| `POST /lol-purchase-widget/v2/purchaseItems` 报 400/500 | `purchaseCurrencyInfo` 字段必须命名为 **`price`**（写 `cost` 会报 `purchase.itemOrder.cost.required`） |
-| Qt 线程安全与打包形式 | `QPixmap` 仅限 GUI 主线程创建（后台线程通过 Signal 传原始字节）；单文件 `--onefile` 易触发临时解压异常，统一采用 `--onedir` 文件夹分发 |
+<table>
+  <thead>
+    <tr>
+      <th align="left">问题</th>
+      <th align="left">实测结论与处理方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>LCU 连续下单偶发无响应</td>
+      <td>LCU <code>purchase</code> 服务高压下易假死；优先走道聚城 Web 接口分流，LCU 保底单笔异常时先原地重试 2 次 + 免杀重连，确需重启 Ux 受 90s 冷却与单批 3 次上限保护</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>无原皮肤炫彩怎么买</td>
+      <td>客户端商城会隐藏且接口拒单（<code>purchase.summonerMissingRequiredItems</code>）；道聚城 Web 接口不校验前置原皮，绑定大区角色后可直接用精粹购入（游戏内获得原皮后即可使用）</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>道聚城商品库与价格字段</td>
+      <td><code>_service=goods.hs.res</code> 拉取 <code>tblolGoods.json</code>（4787 商品）；<code>sPriceInfo.sJbPriceInfo.iPrice</code> 为蓝色精粹价，<code>sDqPriceInfo.iPrice</code> 为点券价</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><code>p_tk</code> 与微信 / QQ 登录态</td>
+      <td><code>p_tk = hash33(access_token.substr(22,10))</code>；<code>acctype=wx</code> 与 <code>acctype=qc</code> 必须原样透传，混用会报「微信登录态校验失败」</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><code>role.bind_list</code> 风控与微信区空清单</td>
+      <td>非浏览器直调易受风控，改为内置浏览器页面内读取绑定角色；已拥有状态采用「道聚城 UUID 清单 + 客户端库存」双源联判，买完 2~3 秒快速刷新</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>买完盲盒没看到新图标</td>
+      <td>购入的是战利品宝箱，需调用 <code>POST /lol-loot/v1/recipes/{id}_OPEN/craft</code>（请求体为字符串数组 <code>["CHEST_xxx"]</code>）开启后才变为图标</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><code>POST /lol-purchase-widget/v2/purchaseItems</code> 报 400/500</td>
+      <td><code>purchaseCurrencyInfo</code> 字段必须命名为 <strong><code>price</code></strong>（写 <code>cost</code> 会报 <code>purchase.itemOrder.cost.required</code>）</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>Qt 线程安全与打包形式</td>
+      <td><code>QPixmap</code> 仅限 GUI 主线程创建（后台线程通过 Signal 传原始字节）；单文件 <code>--onefile</code> 易触发临时解压异常，统一采用 <code>--onedir</code> 文件夹分发</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 

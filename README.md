@@ -59,14 +59,64 @@
 
 ### Verified Catalog Coverage (~1,842 BE Items)
 
-| Category | Verified Count | BE Price Tiers | Source Channel |
-| :--- | :--- | :--- | :--- |
-| **Chromas** | 1,463 (1,405 at 2,000 BE) | Mostly 2,000 / some 10,000 | Daojucity Web + LCU |
-| **Champions** | 174 | 225 / 675 / 1,575 / 2,400+ | LCU Client |
-| **Eternals** | 179 | 2,500 / 14,750 | LCU Client |
-| **Mystery Chibi Icons** | **13** (limit 1, loot chest) | 2,500 BE (hidden in LCU) | Daojucity Exclusive |
-| **Icons** | **2** (Little Devil Tristana, Baron Hat Poro) | 2,000 / 2,500 BE | Daojucity Exclusive |
-| **Other** | 11 (wards, rune pages, banners, titles) | 6,000 / 6,300 / 250,000 | Daojucity Exclusive |
+<table>
+  <thead>
+    <tr>
+      <th align="left">Category</th>
+      <th align="left">Verified Count</th>
+      <th align="left">BE Price Tiers</th>
+      <th align="left">Source Channel</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Chromas</strong></td>
+      <td>1,463 (1,405 at 2,000 BE)</td>
+      <td>Mostly 2,000 / some 10,000</td>
+      <td>Daojucity Web + LCU</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>Champions</strong></td>
+      <td>174</td>
+      <td>225 / 675 / 1,575 / 2,400+</td>
+      <td>LCU Client</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>Eternals</strong></td>
+      <td>179</td>
+      <td>2,500 / 14,750</td>
+      <td>LCU Client</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>Mystery Chibi Icons</strong></td>
+      <td><strong>13</strong> (limit 1, loot chest)</td>
+      <td>2,500 BE (hidden in LCU)</td>
+      <td>Daojucity Exclusive</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>Icons</strong></td>
+      <td><strong>2</strong> (Little Devil Tristana, Baron Hat Poro)</td>
+      <td>2,000 / 2,500 BE</td>
+      <td>Daojucity Exclusive</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><strong>Other</strong></td>
+      <td>11 (wards, rune pages, banners, titles)</td>
+      <td>6,000 / 6,300 / 250,000</td>
+      <td>Daojucity Exclusive</td>
+    </tr>
+  </tbody>
+</table>
 
 - **4D Grouping & Local Artwork Preview**: Group by Champion / Category / Skin / Price, filter by price tier or unowned status, preview local client chroma artwork (`chromaPath`) and dominant color swatches with zero external image traffic.
 - **Safe Cart, Checkout & Loot Opening**: Enforces quantity limits, blocks over-budget orders, never spends RP (BE-only guard), batch-crafts `NOT_REDEEMABLE` chests via `POST /lol-loot/v1/recipes/{id}_OPEN/craft`, and logs crashes to `%LOCALAPPDATA%\ChromaShopHelper`.
@@ -119,15 +169,56 @@ python build_release.py 2.8.5
 
 ## Technical Notes
 
-| Topic | Verified Finding & Handling |
-| :--- | :--- |
-| LCU batch order freezes | Offload primary checkout to Daojucity Web; LCU fallback uses 2× in-place retry + safe cooldown reconnect |
-| Chromas without base skin | LCU rejects with `purchase.summonerMissingRequiredItems`; Daojucity Web permits BE purchase once server role is bound |
-| Daojucity catalog & prices | `_service=goods.hs.res` fetches `tblolGoods.json` (4,787 items); `sJbPriceInfo.iPrice` = BE, `sDqPriceInfo.iPrice` = RP |
-| `p_tk` & WeChat/QQ tokens | `p_tk = hash33(access_token.substr(22,10))`; preserve `acctype=wx` vs `acctype=qc` strictly |
-| Loot chest redemption | `POST /lol-loot/v1/recipes/{id}_OPEN/craft` with JSON array `["CHEST_xxx"]` |
-| LCU `purchaseItems` 400/500 | `purchaseCurrencyInfo` key must be `price` (not `cost`) |
-| Qt thread safety & packaging | Construct `QPixmap` only on GUI thread; ship `--onedir` to avoid `--onefile` temp extraction failures |
+<table>
+  <thead>
+    <tr>
+      <th align="left">Topic</th>
+      <th align="left">Verified Finding &amp; Handling</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>LCU batch order freezes</td>
+      <td>Offload primary checkout to Daojucity Web; LCU fallback uses 2× in-place retry + safe cooldown reconnect</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>Chromas without base skin</td>
+      <td>LCU rejects with <code>purchase.summonerMissingRequiredItems</code>; Daojucity Web permits BE purchase once server role is bound</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>Daojucity catalog &amp; prices</td>
+      <td><code>_service=goods.hs.res</code> fetches <code>tblolGoods.json</code> (4,787 items); <code>sJbPriceInfo.iPrice</code> = BE, <code>sDqPriceInfo.iPrice</code> = RP</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td><code>p_tk</code> &amp; WeChat/QQ tokens</td>
+      <td><code>p_tk = hash33(access_token.substr(22,10))</code>; preserve <code>acctype=wx</code> vs <code>acctype=qc</code> strictly</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>Loot chest redemption</td>
+      <td><code>POST /lol-loot/v1/recipes/{id}_OPEN/craft</code> with JSON array <code>["CHEST_xxx"]</code></td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>LCU <code>purchaseItems</code> 400/500</td>
+      <td><code>purchaseCurrencyInfo</code> key must be <code>price</code> (not <code>cost</code>)</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <td>Qt thread safety &amp; packaging</td>
+      <td>Construct <code>QPixmap</code> only on GUI thread; ship <code>--onedir</code> to avoid <code>--onefile</code> temp extraction failures</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
