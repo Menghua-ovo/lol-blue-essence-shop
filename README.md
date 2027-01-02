@@ -26,6 +26,10 @@
 </p>
 
 <p>
+  <a href="https://qm.qq.com/q/8QIkbbEARG"><img height="20" src="https://img.shields.io/badge/Project%20MHT%20QQ%20Community-1139289736-12B7F5?style=flat-square&logo=qq&logoColor=white" alt="QQ Community: Project MHT (1139289736)" /></a>
+</p>
+
+<p>
   <a href="#download--quick-start">Quick Start</a> ·
   <a href="#key-features">Features</a> ·
   <a href="#dual-channel-architecture">Dual-Channel</a> ·
@@ -224,5 +228,6 @@ python build_release.py 2.8.5
 ## Feedback, License & Disclaimer
 
 - **Maintainer**: GitHub [**@Menghua-ovo**](https://github.com/Menghua-ovo) / Coolapk [**@使一颗心免于哀伤_**](https://www.coolapk.com/u/2890594) · Issues: [GitHub Issues](https://github.com/Menghua-ovo/lol-blue-essence-shop/issues) (attach `crash.log` via Diagnostics → Open Log Folder).
+- **Community**: QQ Group [**Project MHT · Menghua Modding Community**](https://qm.qq.com/q/8QIkbbEARG) (`1139289736`) — multi-project open-source & modding community maintained by the author.
 - Uses only official local **LCU** and public **Tencent Daojucity Web** endpoints; zero process injection, zero memory access, zero forged credentials. All BE purchases are irreversible—review your cart carefully before checkout.
 - Free and open-source **"AS-IS"** under the [MIT License](LICENSE). Never pay third parties for this tool.
