@@ -9,21 +9,20 @@
 
 <p><b>English · <a href="README_CN.md">简体中文</a></b></p>
 
-<p><b>Menghua-ovo · Dual-Channel Batch Shopping &amp; Loot-Box Opening Desktop Utility for League of Legends CN Blue Essence Emporium</b></p>
 
 <p>Combines <b>Tencent Daojucity Web + local LCU Client dual channels (~1,842 items verified)</b>, <b>embedded browser QR login &amp; role binding</b>, <b>buying BE chromas without owning base skins</b>, <b>auto-select by balance + cart checkout</b>, and <b>one-click mystery chibi icon chest opening</b>. Portable Windows app—no Python required, zero game injection, zero memory modification.</p>
 
 <p>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest"><img src="https://img.shields.io/github/v/release/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Release&color=0969da" alt="Latest Release" /></a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases"><img src="https://img.shields.io/github/downloads/Menghua-ovo/lol-blue-essence-shop/total?style=flat-square&logo=github&label=Downloads&color=2ea44f" alt="Total Downloads" /></a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/stargazers"><img src="https://img.shields.io/github/stars/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Stars&color=e3b341" alt="GitHub Stars" /></a>
-  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Menghua-ovo/lol-blue-essence-shop?style=flat-square&label=License&color=6e7681" alt="License" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases/latest"><img height="20" src="https://img.shields.io/github/v/release/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Release&color=0969da&cacheSeconds=300" alt="Latest Release" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/releases"><img height="20" src="https://img.shields.io/github/downloads/Menghua-ovo/lol-blue-essence-shop/total?style=flat-square&logo=github&label=Downloads&color=2ea44f&cacheSeconds=300" alt="Total Downloads" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/stargazers"><img height="20" src="https://img.shields.io/github/stars/Menghua-ovo/lol-blue-essence-shop?style=flat-square&logo=github&label=Stars&color=e3b341&cacheSeconds=300" alt="GitHub Stars" /></a>
+  <a href="https://github.com/Menghua-ovo/lol-blue-essence-shop/blob/main/LICENSE"><img height="20" src="https://img.shields.io/github/license/Menghua-ovo/lol-blue-essence-shop?style=flat-square&label=License&color=6e7681&cacheSeconds=300" alt="License" /></a>
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/OS-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/UI-PySide6%20(MIUIX)-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6 MIUIX" />
-  <img src="https://img.shields.io/badge/Runtime-Standalone%20No%20Python%20Needed-6e7681?style=flat-square" alt="Standalone" />
+  <img height="20" src="https://img.shields.io/badge/OS-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
+  <img height="20" src="https://img.shields.io/badge/UI-PySide6%20(MIUIX)-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6 MIUIX" />
+  <img height="20" src="https://img.shields.io/badge/Runtime-Standalone%20No%20Python%20Needed-6e7681?style=flat-square" alt="Standalone" />
 </p>
 
 <p>
